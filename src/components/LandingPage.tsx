@@ -40,20 +40,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onAuthenticated }) => 
           return;
         }
         const res = await authService.signUp(email, password, displayName);
-        if (res.error) {
-          setError(res.error);
+        if (res.error || !res.user) {
+          setError(res.error || 'Could not create account.');
           setLoading(false);
           return;
         }
-        // Initialize 100% clean slate (no watch history, no watchlist)
+        cinemaDb.switchUserContext(res.user.id);
         cinemaDb.initCleanSlateForNewUser();
       } else {
         const res = await authService.signIn(email, password);
-        if (res.error) {
-          setError(res.error);
+        if (res.error || !res.user) {
+          setError(res.error || 'Invalid credentials.');
           setLoading(false);
           return;
         }
+        cinemaDb.switchUserContext(res.user.id);
       }
       onAuthenticated();
     } catch {
@@ -64,7 +65,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onAuthenticated }) => 
   };
 
   const handleGuestExplore = () => {
-    authService.enterAsGuest();
+    const guest = authService.enterAsGuest();
+    cinemaDb.switchUserContext(guest.id);
+    cinemaDb.initCleanSlateForNewUser();
     onAuthenticated();
   };
 
@@ -89,7 +92,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onAuthenticated }) => 
     },
     {
       title: 'CinePedia AI Fact-Checker',
-      desc: 'Specialized film lore AI powered by Gemini & Groq. Instant verification of box office records, canon, and trivia.',
+      desc: 'Specialized film lore AI powered by Groq AI. Instant verification of box office records, canon, and trivia.',
       icon: <Bot className="w-6 h-6 text-emerald-400" />,
       badge: 'CinePedia AI'
     }
@@ -183,7 +186,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onAuthenticated }) => 
             <div className="flex flex-wrap items-center gap-6 pt-4 border-t border-white/10 text-xs text-slate-400">
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                <span className="text-slate-300 font-semibold">Supabase & Gemini Enabled</span>
+                <span className="text-slate-300 font-semibold">Supabase & Groq AI Enabled</span>
               </div>
               <div>⚡ 7-Day Auto Scraper</div>
               <div>🎙️ Community Voice Notes</div>

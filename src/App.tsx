@@ -8,6 +8,7 @@ import { UniverseTimelineView } from './components/UniverseTimelineView';
 import { FranchisesView } from './components/FranchisesView';
 import { CommunitiesView } from './components/CommunitiesView';
 import { CineSpaceSocialView } from './components/CineSpaceSocialView';
+import { FriendsView } from './components/FriendsView';
 import { WatchlistView } from './components/WatchlistView';
 import { WatchedView } from './components/WatchedView';
 import { LeaderboardView } from './components/LeaderboardView';
@@ -23,24 +24,13 @@ import { Check } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [isCinematicLoading, setIsCinematicLoading] = useState(true);
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => authService.getCurrentUser());
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
+    const user = authService.getCurrentUser();
+    cinemaDb.switchUserContext(user?.id || null);
+    return user;
+  });
   const [activeTab, setActiveTab] = useState<RmovieTab>('home');
-  const [dbState, setDbState] = useState<DatabaseState>(() => ({
-    movies: cinemaDb.getMovies(),
-    franchises: cinemaDb.getFranchises(),
-    watchHistory: cinemaDb.getWatchHistory(),
-    lastWatchedMovieId: cinemaDb.getLastWatchedMovie()?.id || null,
-    userPreferences: { theme: 'dark', region: 'US', preferredLanguages: ['All'] },
-    friends: cinemaDb.getFriends(),
-    friendRequests: [],
-    sharedRecommendations: [],
-    communities: cinemaDb.getCommunities(),
-    cinespacePosts: cinemaDb.getCineSpacePosts(),
-    cinepediaHistory: cinemaDb.getCinePediaHistory(),
-    directMessages: {},
-    syncMetadata: cinemaDb.getFriends() as any,
-    version: 22
-  }));
+  const [dbState, setDbState] = useState<DatabaseState>(() => cinemaDb.getState());
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isDarkMode, setIsDarkMode] = useState(true);
@@ -53,9 +43,22 @@ export const App: React.FC = () => {
   const [isAvatarSelectorOpen, setIsAvatarSelectorOpen] = useState(false);
   const [syncToastMessage, setSyncToastMessage] = useState<string | null>(null);
 
-  // Subscribe to Auth changes
+  // Sync root theme class
+  useEffect(() => {
+    const root = document.documentElement;
+    if (isDarkMode) {
+      root.classList.add('dark');
+      root.classList.remove('light-theme');
+    } else {
+      root.classList.remove('dark');
+      root.classList.add('light-theme');
+    }
+  }, [isDarkMode]);
+
+  // Subscribe to Auth changes & switch user DB context
   useEffect(() => {
     const unsubscribeAuth = authService.subscribe((user) => {
+      cinemaDb.switchUserContext(user?.id || null);
       setCurrentUser(user);
     });
     return unsubscribeAuth;
@@ -65,22 +68,18 @@ export const App: React.FC = () => {
   useEffect(() => {
     const unsubscribeDb = cinemaDb.subscribe((newState) => {
       setDbState({ ...newState });
-      if (selectedMovie) {
-        const updated = newState.movies.find(m => m.id === selectedMovie.id);
-        if (updated) {
-          setSelectedMovie(updated);
-        }
-      }
+      setSelectedMovie(prev => {
+        if (!prev) return null;
+        return newState.movies.find(m => m.id === prev.id) || prev;
+      });
     });
     return unsubscribeDb;
-  }, [selectedMovie]);
+  }, []);
 
-  // Initial Cinematic Studio Preloader
   if (isCinematicLoading) {
     return <CinematicLoader onComplete={() => setIsCinematicLoading(false)} />;
   }
 
-  // If user is not logged in, render the high-impact Landing Page
   if (!currentUser) {
     return <LandingPage onAuthenticated={() => setCurrentUser(authService.getCurrentUser())} />;
   }
@@ -89,7 +88,6 @@ export const App: React.FC = () => {
   const franchises = dbState.franchises;
   const lastWatchedMovie = cinemaDb.getLastWatchedMovie();
 
-  // Watchlist & Watched counts
   const watchlistCount = movies.filter(m => m.isWatchlist).length;
   const watchedCount = movies.filter(m => m.isWatched).length;
 
@@ -111,20 +109,21 @@ export const App: React.FC = () => {
     cinemaDb.rateMovie(movie.id, rating);
   };
 
-  const handleDelete = (movie: Movie) => {
-    cinemaDb.toggleWatchlist(movie.id);
+  const handleDeleteFromWatchlist = (movie: Movie) => {
+    if (movie.isWatchlist) {
+      cinemaDb.toggleWatchlist(movie.id);
+    }
   };
 
   const handleAddMovie = (newMovie: Movie) => {
     cinemaDb.addMovie(newMovie);
   };
 
-  const handleSyncNotification = () => {
-    setSyncToastMessage("7-Day Web Sync Complete: Movie ratings, posters & box office updated.");
+  const handleSyncCompleted = (message?: string) => {
+    setSyncToastMessage(message || '7-Day Web Sync Complete: Movie ratings & posters verified.');
     setTimeout(() => setSyncToastMessage(null), 4000);
   };
 
-  // Search Filter
   const displayedMovies = searchQuery.trim()
     ? movies.filter(
         m =>
@@ -139,11 +138,11 @@ export const App: React.FC = () => {
 
   return (
     <div className={`min-h-screen font-sans transition-colors duration-300 ${
-      isDarkMode ? 'bg-[#0a0a0f] text-slate-100' : 'bg-slate-100 text-slate-900'
+      isDarkMode ? 'bg-[#0a0a0f] text-slate-100' : 'bg-slate-950 text-slate-100'
     }`}>
-      
       {/* Top Fixed Navbar */}
       <Navbar
+        movies={movies}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         watchlistCount={watchlistCount}
@@ -156,14 +155,14 @@ export const App: React.FC = () => {
         onSignOut={() => authService.signOut()}
         onOpenAutoImport={() => setIsAutoImportOpen(true)}
         onOpenCinePedia={() => setIsCinePediaOpen(true)}
-        onSyncStarted={handleSyncNotification}
+        onSyncStarted={handleSyncCompleted}
         onSelectMovie={(m) => setSelectedMovie(m)}
         onOpenAvatarSelector={() => setIsAvatarSelectorOpen(true)}
       />
 
       {/* Sync Toast Notification */}
       {syncToastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 p-4 rounded-2xl bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-in slide-in-from-bottom-5">
+        <div className="fixed bottom-20 lg:bottom-6 right-6 z-50 p-4 rounded-2xl bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-in slide-in-from-bottom-5">
           <div className="w-8 h-8 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400">
             <Check className="w-4 h-4" />
           </div>
@@ -172,8 +171,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 pt-20 sm:pt-24 pb-20 lg:pb-8">
-        
+      <main className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 pt-20 sm:pt-24 pb-24 lg:pb-8">
         {activeTab === 'home' && (
           <HomeView
             movies={displayedMovies}
@@ -187,6 +185,7 @@ export const App: React.FC = () => {
             onToggleWatched={handleToggleWatched}
             onRate={handleRate}
             onShareMovie={(m) => setShareMovieTarget(m)}
+            onWatchTrailer={(trailerId) => setActiveTrailerId(trailerId)}
           />
         )}
 
@@ -204,6 +203,7 @@ export const App: React.FC = () => {
         {activeTab === 'watched' && (
           <WatchedView
             movies={movies}
+            watchHistory={dbState.watchHistory}
             onSelectMovie={(m) => setSelectedMovie(m)}
             onToggleWatchlist={handleToggleWatchlist}
             onToggleWatched={handleToggleWatched}
@@ -218,7 +218,7 @@ export const App: React.FC = () => {
             onToggleWatchlist={handleToggleWatchlist}
             onToggleWatched={handleToggleWatched}
             onRate={handleRate}
-            onDelete={handleDelete}
+            onDelete={handleDeleteFromWatchlist}
           />
         )}
 
@@ -238,6 +238,15 @@ export const App: React.FC = () => {
           />
         )}
 
+        {activeTab === 'friends' && (
+          <FriendsView
+            currentUser={currentUser}
+            onSelectMovie={(m) => setSelectedMovie(m)}
+            onToggleWatchlist={handleToggleWatchlist}
+            onToggleWatched={handleToggleWatched}
+          />
+        )}
+
         {activeTab === 'franchises' && (
           <FranchisesView
             franchises={franchises}
@@ -254,7 +263,6 @@ export const App: React.FC = () => {
             onSelectMovie={(m) => setSelectedMovie(m)}
           />
         )}
-
       </main>
 
       {/* Movie Details Modal */}
@@ -286,6 +294,7 @@ export const App: React.FC = () => {
           onClose={() => setShareMovieTarget(null)}
           senderName={currentUser.displayName}
           senderAvatar={currentUser.avatarUrl}
+          senderFriendCode={currentUser.friendCode}
         />
       )}
 
@@ -293,6 +302,10 @@ export const App: React.FC = () => {
       <CinePediaModal
         isOpen={isCinePediaOpen}
         onClose={() => setIsCinePediaOpen(false)}
+        onSelectMovie={(m) => {
+          setIsCinePediaOpen(false);
+          setSelectedMovie(m);
+        }}
       />
 
       {/* Auto-Import / Scraper Modal */}
@@ -309,7 +322,6 @@ export const App: React.FC = () => {
         currentUser={currentUser}
         onAvatarUpdated={() => setCurrentUser(authService.getCurrentUser())}
       />
-
     </div>
   );
 };

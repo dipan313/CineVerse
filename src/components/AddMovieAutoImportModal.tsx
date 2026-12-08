@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Movie } from '../types/movie';
 import { autoCinemaEngine } from '../services/autoCinemaEngine';
 import { X, Search, Sparkles, Plus, CheckCircle2, Zap, Film, Star } from 'lucide-react';
@@ -19,6 +19,15 @@ export const AddMovieAutoImportModal: React.FC<AddMovieAutoImportModalProps> = (
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [foundMovie, setFoundMovie] = useState<Movie | null>(null);
   const [imported, setImported] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   const quickAutomations = [
     { title: 'Sonar Kella (সোনার কেল্লা)', id: 'tt0072190', lang: 'Bengali' },
@@ -83,8 +92,14 @@ export const AddMovieAutoImportModal: React.FC<AddMovieAutoImportModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-2xl rounded-3xl bg-[#0e111a] border border-white/10 p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl rounded-3xl bg-[#0e111a] border border-white/10 p-6 sm:p-8 shadow-2xl space-y-6 relative max-h-[90vh] overflow-y-auto"
+      >
         
         {/* Close Button */}
         <button

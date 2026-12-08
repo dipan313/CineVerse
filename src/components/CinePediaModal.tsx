@@ -1,42 +1,187 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { CinePediaMessage } from '../types/movie';
-import { cinepediaService } from '../services/cinepediaEngine';
+import { CinePediaMessage, Movie } from '../types/movie';
+import { cinepediaService, createCinePediaId } from '../services/cinepediaEngine';
 import { cinemaDb } from '../db/cinemaDatabase';
-import { 
-  Bot, 
-  X, 
-  Send, 
-  Sparkles, 
-  ShieldCheck, 
-  CheckCircle, 
-  AlertTriangle, 
-  Flame, 
-  Key, 
-  Trash2, 
-  Film, 
+import {
+  Bot,
+  X,
+  Send,
+  Sparkles,
+  ShieldCheck,
+  Key,
+  Trash2,
   Zap,
-  HelpCircle
+  Copy,
+  Check,
+  ExternalLink,
+  AlertCircle,
+  BookOpen
 } from 'lucide-react';
 
 interface CinePediaModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onSelectMovie?: (movie: Movie) => void;
 }
 
-export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose }) => {
+/**
+ * Lightweight, safe React Markdown renderer for structured CinePedia answers.
+ * Supports headings (## / ###), bullet lists, numbered lists, blockquotes,
+ * bold (**...**), italic (*...*), and inline code (`...`) with zero raw HTML.
+ */
+const renderInlineFormatting = (text: string): React.ReactNode[] => {
+  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+  const parts = text.split(tokenRegex);
+
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-bold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return (
+        <em key={idx} className="italic text-cyan-200/90">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="px-1.5 py-0.5 rounded bg-white/10 text-amber-300 font-mono text-[11px]">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+};
+
+const FormattedCinePediaBody: React.FC<{ content: string }> = ({ content }) => {
+  const cleanText = content
+    .replace(/^\[(VERIFIED TRUE|BUSTED MYTH|CANON CONFIRMED|BEHIND THE SCENES|BOX OFFICE FACT)\]\s*:?\s*/i, '')
+    .trim();
+
+  const lines = cleanText.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let listItems: { ordered: boolean; items: string[] } | null = null;
+
+  const flushList = (keyPrefix: number) => {
+    if (!listItems) return;
+    const Tag = listItems.ordered ? 'ol' : 'ul';
+    blocks.push(
+      <Tag
+        key={`list-${keyPrefix}`}
+        className={`space-y-1.5 my-2 ${
+          listItems.ordered ? 'list-decimal list-inside' : 'space-y-1.5'
+        }`}
+      >
+        {listItems.items.map((item, i) => (
+          <li key={i} className="text-xs sm:text-[13px] text-slate-200 leading-relaxed flex items-start gap-2">
+            {!listItems?.ordered && (
+              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 mt-2 shrink-0" />
+            )}
+            <span className="flex-1">{renderInlineFormatting(item)}</span>
+          </li>
+        ))}
+      </Tag>
+    );
+    listItems = null;
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(idx);
+      return;
+    }
+
+    if (line.startsWith('### ') || line.startsWith('## ')) {
+      flushList(idx);
+      const heading = line.replace(/^#{2,3}\s+/, '');
+      blocks.push(
+        <h5
+          key={`h-${idx}`}
+          className="text-[11px] font-black uppercase tracking-wider text-cyan-300 pt-2 first:pt-0 pb-0.5 border-b border-white/10"
+        >
+          {heading}
+        </h5>
+      );
+      return;
+    }
+
+    if (line.startsWith('- ') || line.startsWith('* ')) {
+      const itemText = line.slice(2).trim();
+      if (!listItems || listItems.ordered) {
+        flushList(idx);
+        listItems = { ordered: false, items: [] };
+      }
+      listItems.items.push(itemText);
+      return;
+    }
+
+    const orderedMatch = line.match(/^\d+\.\s+(.*)$/);
+    if (orderedMatch) {
+      if (!listItems || !listItems.ordered) {
+        flushList(idx);
+        listItems = { ordered: true, items: [] };
+      }
+      listItems.items.push(orderedMatch[1]);
+      return;
+    }
+
+    if (line.startsWith('> ')) {
+      flushList(idx);
+      blocks.push(
+        <div
+          key={`quote-${idx}`}
+          className="px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200"
+        >
+          {renderInlineFormatting(line.slice(2))}
+        </div>
+      );
+      return;
+    }
+
+    flushList(idx);
+    blocks.push(
+      <p key={`p-${idx}`} className="text-xs sm:text-[13px] text-slate-200 leading-relaxed">
+        {renderInlineFormatting(line)}
+      </p>
+    );
+  });
+
+  flushList(lines.length);
+  return <div className="space-y-2">{blocks}</div>;
+};
+
+export const CinePediaModal: React.FC<CinePediaModalProps> = ({
+  isOpen,
+  onClose,
+  onSelectMovie
+}) => {
   const [messages, setMessages] = useState<CinePediaMessage[]>(() => cinemaDb.getCinePediaHistory());
   const [inputQuery, setInputQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [geminiKey, setGeminiKey] = useState(() => cinepediaService.getApiKey('gemini'));
-  const [groqKey, setGroqKey] = useState(() => cinepediaService.getApiKey('groq'));
+  const [groqKey, setGroqKey] = useState(() => cinepediaService.getApiKey());
   const [savedKeyToast, setSavedKeyToast] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
+  // Refresh history whenever modal opens (e.g., after account switch)
+  useEffect(() => {
+    if (isOpen) {
+      setMessages(cinemaDb.getCinePediaHistory());
+    }
+  }, [isOpen]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, loading]);
 
   // Escape key listener
   useEffect(() => {
@@ -52,11 +197,11 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
   if (!isOpen) return null;
 
   const quickFactQueries = [
-    "Is Robert Downey Jr. confirmed as Doctor Doom in Avengers: Doomsday?",
-    "Did Satyajit Ray compose the musical score for Sonar Kella?",
-    "What Oscar records did S.S. Rajamouli's RRR break?",
-    "What is Christopher Nolan's official explanation for Inception's spinning top?",
-    "Did Heath Ledger improvise during the Dark Knight hospital explosion?"
+    'Is Robert Downey Jr. confirmed as Doctor Doom in Avengers: Doomsday?',
+    'Did Darth Vader say "Luke, I am your father"?',
+    'Did Satyajit Ray compose the musical score for Sonar Kella?',
+    'Tell me about Interstellar',
+    'What Oscar records did RRR break?'
   ];
 
   const handleSend = async (queryText?: string) => {
@@ -64,10 +209,10 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
     if (!q || loading) return;
 
     const userMsg: CinePediaMessage = {
-      id: 'usr_' + Date.now(),
+      id: createCinePediaId('usr'),
       role: 'user',
       content: q,
-      timestamp: 'Just now'
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     };
 
     const nextMessages = [...messages, userMsg];
@@ -77,16 +222,24 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
     setLoading(true);
 
     try {
-      const response = await cinepediaService.ask(q, nextMessages);
+      const response = await cinepediaService.ask(
+        q,
+        nextMessages,
+        cinemaDb.getMovies(),
+        cinemaDb.getFranchises()
+      );
+      response.timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       setMessages(prev => [...prev, response]);
       cinemaDb.addCinePediaMessage(response);
     } catch {
       const errMsg: CinePediaMessage = {
-        id: 'err_' + Date.now(),
+        id: createCinePediaId('err'),
         role: 'assistant',
-        content: '[VERIFIED TRUE] Fact check processed via CineVerse offline film registry.',
-        timestamp: 'Just now',
-        badge: 'VERIFIED TRUE'
+        badge: 'NEEDS LIVE AI',
+        summary: 'Unable to complete fact-check request right now.',
+        content: 'Please try again or verify your Groq API key in settings.',
+        sourceLabel: 'Error Handler',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
       };
       setMessages(prev => [...prev, errMsg]);
       cinemaDb.addCinePediaMessage(errMsg);
@@ -97,18 +250,36 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
 
   const handleSaveKeys = (e: React.FormEvent) => {
     e.preventDefault();
-    cinepediaService.setApiKey('gemini', geminiKey);
-    cinepediaService.setApiKey('groq', groqKey);
+    cinepediaService.setApiKey(groqKey);
+    if (!groqKey.trim()) {
+      setGroqKey(cinepediaService.getDefaultApiKey());
+    }
     setSavedKeyToast(true);
     setTimeout(() => {
       setSavedKeyToast(false);
       setIsSettingsOpen(false);
-    }, 1500);
+    }, 1200);
+  };
+
+  const handleResetDefaultKey = () => {
+    cinepediaService.setApiKey('');
+    setGroqKey(cinepediaService.getDefaultApiKey());
+    setSavedKeyToast(true);
+    setTimeout(() => setSavedKeyToast(false), 1200);
   };
 
   const handleClearChat = () => {
     cinemaDb.clearCinePediaHistory();
     setMessages([]);
+  };
+
+  const handleCopyAnswer = (msg: CinePediaMessage) => {
+    const text = [msg.badge ? `[${msg.badge}]` : '', msg.summary || '', msg.content]
+      .filter(Boolean)
+      .join('\n\n');
+    navigator.clipboard.writeText(text);
+    setCopiedId(msg.id);
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const getBadgeStyle = (badge?: string) => {
@@ -121,21 +292,24 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
         return 'bg-amber-500/20 text-amber-300 border-amber-500/40';
       case 'BOX OFFICE FACT':
         return 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40';
+      case 'CATALOG FACT':
+        return 'bg-blue-500/20 text-blue-300 border-blue-500/40';
+      case 'NEEDS LIVE AI':
+        return 'bg-orange-500/20 text-orange-300 border-orange-500/40';
       default:
         return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
     }
   };
 
   return (
-    <div 
+    <div
       onClick={onClose}
       className="fixed inset-0 z-50 overflow-y-auto bg-black/90 backdrop-blur-2xl p-3 sm:p-6 flex flex-col items-center justify-start sm:justify-center animate-in fade-in duration-200"
     >
-      <div 
+      <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[85vh] h-full sm:h-[640px] rounded-3xl bg-[#0d101a] border border-cyan-500/30 shadow-2xl shadow-cyan-950/40 flex flex-col justify-between overflow-hidden relative my-auto"
+        className="w-full max-w-2xl max-h-[88vh] h-full sm:h-[680px] rounded-3xl bg-[#0d101a] border border-cyan-500/30 shadow-2xl shadow-cyan-950/40 flex flex-col justify-between overflow-hidden relative my-auto"
       >
-        
         {/* Header Bar */}
         <div className="p-3.5 sm:p-4 bg-gradient-to-r from-[#12172b] via-[#0f1424] to-[#12172b] border-b border-white/10 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
@@ -143,16 +317,14 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
               <Bot className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-heading font-black text-base text-white flex items-center gap-1.5">
-                  <span>CINEPEDIA</span>
-                  <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-cyan-950/90 border border-cyan-500/30 text-cyan-400">
-                    AI FACT-CHECKER
-                  </span>
-                </h3>
-              </div>
+              <h3 className="font-heading font-black text-base text-white flex items-center gap-1.5">
+                <span>CINEPEDIA</span>
+                <span className="text-[10px] uppercase font-bold tracking-widest px-2 py-0.5 rounded-full bg-cyan-950/90 border border-cyan-500/30 text-cyan-400">
+                  AI FACT-CHECKER
+                </span>
+              </h3>
               <p className="text-[10px] text-slate-400">
-                Authoritative Cinematic Lore • MCU, DC, Hollywood, Bollywood, Tollywood & Bengali
+                Structured Lore, Canon, Catalog Specs & Myth-Busting
               </p>
             </div>
           </div>
@@ -161,7 +333,7 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
             <button
               onClick={() => setIsSettingsOpen(!isSettingsOpen)}
               className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white border border-white/10 transition-colors"
-              title="API Key Settings (Gemini / Groq)"
+              title="Groq API Key Settings"
             >
               <Key className="w-4 h-4 text-cyan-400" />
             </button>
@@ -179,6 +351,7 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
             <button
               onClick={onClose}
               className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white border border-white/10 transition-colors"
+              title="Close (Esc)"
             >
               <X className="w-4 h-4" />
             </button>
@@ -187,31 +360,20 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
 
         {/* API Settings Drawer */}
         {isSettingsOpen && (
-          <div className="p-4 bg-[#141829] border-b border-cyan-500/30 animate-in slide-in-from-top-4 space-y-3">
+          <div className="p-4 bg-[#141829] border-b border-cyan-500/30 animate-in slide-in-from-top-4 space-y-3 shrink-0">
             <div className="flex items-center justify-between">
               <h4 className="font-bold text-xs text-white flex items-center gap-1.5">
                 <Key className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Configure Live AI LLM Engine (Gemini / Groq)</span>
+                <span>Groq Live AI Settings (GPT-OSS 120B / Qwen3)</span>
               </h4>
               <button onClick={() => setIsSettingsOpen(false)} className="text-slate-400 hover:text-white text-xs">
                 Close
               </button>
             </div>
 
-            <form onSubmit={handleSaveKeys} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleSaveKeys} className="space-y-3">
               <div>
-                <label className="text-[10px] font-bold text-slate-400 block mb-1">Google Gemini API Key</label>
-                <input
-                  type="password"
-                  value={geminiKey}
-                  onChange={(e) => setGeminiKey(e.target.value)}
-                  placeholder="AIzaSy..."
-                  className="w-full bg-[#0d101a] border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              <div>
-                <label className="text-[10px] font-bold text-slate-400 block mb-1">Groq API Key (Llama 3.3 70B)</label>
+                <label className="text-[10px] font-bold text-slate-400 block mb-1">Groq API Key</label>
                 <input
                   type="password"
                   value={groqKey}
@@ -221,24 +383,32 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
                 />
               </div>
 
-              <div className="sm:col-span-2 flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <p className="text-[10px] text-slate-400">
-                  {savedKeyToast ? '✅ Keys saved successfully!' : 'Keys are stored safely in your local browser.'}
+                  {savedKeyToast ? '✅ Groq API key updated!' : 'Uses .env default unless overridden locally. Leave blank to reset.'}
                 </p>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow-md transition-all"
-                >
-                  Save Keys
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleResetDefaultKey}
+                    className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 font-bold text-xs transition-all"
+                  >
+                    Use Default
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs shadow-md transition-all"
+                  >
+                    Save Key
+                  </button>
+                </div>
               </div>
             </form>
           </div>
         )}
 
         {/* Chat Messages Body */}
-        <div className="flex-1 p-4 sm:p-6 overflow-y-auto space-y-4">
-          
+        <div className="flex-1 p-4 sm:p-5 overflow-y-auto space-y-4">
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center space-y-4 max-w-md mx-auto">
               <div className="w-16 h-16 rounded-3xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shadow-xl shadow-cyan-950/50">
@@ -249,18 +419,17 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
                 <h4 className="font-heading font-extrabold text-base text-white">
                   Welcome to CinePedia Fact-Checker
                 </h4>
-                <p className="text-xs text-slate-400">
-                  Ask any question regarding Marvel/DC continuity, box office numbers, Satyajit Ray trivia, RRR records, or director credits.
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Ask about MCU/DC canon, movie specs & streaming platforms, box office records, or bust cinema myths.
                 </p>
               </div>
 
-              {/* Quick Prompts */}
               <div className="space-y-2 w-full pt-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block text-left">
-                  Suggested Fact Checks:
+                  Try a Fact Check:
                 </span>
                 <div className="space-y-1.5">
-                  {quickFactQueries.slice(0, 3).map((prompt, i) => (
+                  {quickFactQueries.map((prompt, i) => (
                     <button
                       key={i}
                       onClick={() => handleSend(prompt)}
@@ -276,32 +445,99 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
           ) : (
             messages.map(msg => {
               const isMe = msg.role === 'user';
+              const linkedMovie = msg.relatedMovieId ? cinemaDb.getMovieById(msg.relatedMovieId) : undefined;
+
               return (
                 <div key={msg.id} className={`flex gap-3 ${isMe ? 'justify-end' : 'justify-start'}`}>
                   {!isMe && (
-                    <div className="w-8 h-8 rounded-2xl bg-cyan-600/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center shrink-0">
+                    <div className="w-8 h-8 rounded-2xl bg-cyan-600/20 border border-cyan-500/40 text-cyan-400 flex items-center justify-center shrink-0 mt-1">
                       <Bot className="w-4 h-4" />
                     </div>
                   )}
 
-                  <div className={`max-w-[85%] space-y-1.5 ${isMe ? 'items-end' : 'items-start'}`}>
-                    
-                    {!isMe && msg.badge && (
-                      <span className={`inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full border ${getBadgeStyle(msg.badge)}`}>
-                        <ShieldCheck className="w-3 h-3" />
-                        <span>{msg.badge}</span>
-                      </span>
+                  <div className={`max-w-[88%] space-y-1.5 ${isMe ? 'items-end' : 'items-start'}`}>
+                    {/* Top Verdict Badge & Source Meta */}
+                    {!isMe && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {msg.badge && (
+                          <span className={`inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${getBadgeStyle(msg.badge)}`}>
+                            {msg.badge === 'NEEDS LIVE AI' ? (
+                              <AlertCircle className="w-3 h-3" />
+                            ) : (
+                              <ShieldCheck className="w-3 h-3" />
+                            )}
+                            <span>{msg.badge}</span>
+                          </span>
+                        )}
+                        {msg.sourceLabel && (
+                          <span className="inline-flex items-center gap-1 text-[9px] font-mono text-slate-400 px-2 py-0.5 rounded-full bg-white/5 border border-white/10">
+                            <BookOpen className="w-2.5 h-2.5 text-cyan-400" />
+                            <span>{msg.sourceLabel}</span>
+                          </span>
+                        )}
+                      </div>
                     )}
 
-                    <div className={`p-4 rounded-2xl text-xs sm:text-sm leading-relaxed ${
-                      isMe
-                        ? 'bg-gradient-to-r from-red-600 to-red-500 text-white rounded-br-none shadow-md'
-                        : 'bg-[#141829] text-slate-200 border border-white/10 rounded-bl-none shadow-inner'
-                    }`}>
-                      <div className="whitespace-pre-wrap">{msg.content}</div>
+                    {/* Message Card */}
+                    <div
+                      className={`rounded-2xl ${
+                        isMe
+                          ? 'px-4 py-3 bg-gradient-to-r from-red-600 to-red-500 text-white rounded-br-none shadow-md text-xs sm:text-sm'
+                          : 'p-4 bg-[#141829] text-slate-200 border border-white/10 rounded-bl-none shadow-inner space-y-3'
+                      }`}
+                    >
+                      {isMe ? (
+                        <div className="whitespace-pre-wrap">{msg.content}</div>
+                      ) : (
+                        <>
+                          {msg.summary && (
+                            <div className="p-3 rounded-xl bg-gradient-to-r from-cyan-500/10 via-blue-500/5 to-transparent border-l-2 border-cyan-400 text-xs sm:text-sm font-semibold text-white leading-snug">
+                              {msg.summary}
+                            </div>
+                          )}
+
+                          {msg.content && msg.content.trim().length > 0 && (
+                            <FormattedCinePediaBody content={msg.content} />
+                          )}
+
+                          {/* Footer Actions: Open Movie Card + Copy */}
+                          <div className="pt-2 border-t border-white/5 flex flex-wrap items-center justify-between gap-2">
+                            {linkedMovie && onSelectMovie ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectMovie(linkedMovie)}
+                                className="px-2.5 py-1 rounded-lg bg-red-600/20 hover:bg-red-600/30 border border-red-500/30 text-[11px] font-bold text-red-300 flex items-center gap-1.5 transition-colors"
+                              >
+                                <span>Open {linkedMovie.title}</span>
+                                <ExternalLink className="w-3 h-3" />
+                              </button>
+                            ) : (
+                              <span />
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => handleCopyAnswer(msg)}
+                              className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[10px] font-semibold text-slate-400 hover:text-white flex items-center gap-1 transition-colors"
+                            >
+                              {copiedId === msg.id ? (
+                                <>
+                                  <Check className="w-3 h-3 text-emerald-400" />
+                                  <span className="text-emerald-400">Copied</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-3 h-3" />
+                                  <span>Copy</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </>
+                      )}
                     </div>
 
-                    <span className="text-[9px] text-slate-500 px-1">{msg.timestamp}</span>
+                    <span className="text-[9px] text-slate-500 px-1 block">{msg.timestamp}</span>
                   </div>
                 </div>
               );
@@ -315,7 +551,7 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
               </div>
               <div className="p-3 rounded-2xl bg-[#141829] text-cyan-300 text-xs border border-white/10 flex items-center gap-2">
                 <Sparkles className="w-4 h-4 animate-spin text-cyan-400" />
-                <span>Fact-checking cinema registry & lore...</span>
+                <span>Verifying facts against cinema archives...</span>
               </div>
             </div>
           )}
@@ -324,12 +560,12 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
         </div>
 
         {/* Input Bar */}
-        <form onSubmit={(e) => { e.preventDefault(); handleSend(); }} className="p-4 bg-[#12172b] border-t border-white/10 flex gap-2">
+        <form onSubmit={(e) => { e.preventDefault(); handleSend(); }} className="p-3.5 sm:p-4 bg-[#12172b] border-t border-white/10 flex gap-2 shrink-0">
           <input
             type="text"
             value={inputQuery}
             onChange={(e) => setInputQuery(e.target.value)}
-            placeholder="Fact-check any movie, director, actor, lore, or box office record..."
+            placeholder="Fact-check a movie, director, canon timeline, or box office record..."
             className="flex-1 bg-[#0d101a] border border-white/10 rounded-2xl px-4 py-3 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500 transition-colors"
           />
           <button
@@ -341,7 +577,6 @@ export const CinePediaModal: React.FC<CinePediaModalProps> = ({ isOpen, onClose 
             <span className="hidden sm:inline">Verify</span>
           </button>
         </form>
-
       </div>
     </div>
   );

@@ -42,7 +42,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [chatInput, setChatInput] = useState('');
 
   const friends = cinemaDb.getFriends();
-  const sharedRecs = cinemaDb.getFriends(); // shared recommendations from friends
+  const sharedRecs = cinemaDb.getSharedRecommendations();
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(currentUser.friendCode);
@@ -325,6 +325,36 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         </div>
 
       </div>
+
+      {/* Shared Recommendations Feed */}
+      {sharedRecs.length > 0 && (
+        <div className="p-5 rounded-3xl bg-[#0f121d] border border-white/10 space-y-3">
+          <h3 className="font-heading font-extrabold text-sm text-white flex items-center gap-2">
+            <Share2 className="w-4 h-4 text-cyan-400" />
+            <span>Recent Movie Recommendations ({sharedRecs.length})</span>
+          </h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {sharedRecs.slice(0, 6).map(rec => (
+              <div
+                key={rec.id}
+                onClick={() => onSelectMovie(rec.movie)}
+                className="p-3 rounded-2xl bg-[#141724] border border-white/5 hover:border-red-500/40 cursor-pointer flex items-center gap-3 transition-all"
+              >
+                <img src={rec.movie.poster} alt={rec.movie.title} className="w-10 h-14 object-cover rounded-lg shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="font-bold text-xs text-white truncate">{rec.movie.title}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    Shared by {rec.sender.displayName}
+                  </div>
+                  {rec.personalNote && (
+                    <p className="text-[10px] text-amber-300/90 italic truncate mt-0.5">"{rec.personalNote}"</p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
     </div>
   );

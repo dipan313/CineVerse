@@ -18,7 +18,7 @@ export class RecommenderEngine {
     const lastDirector = (lastWatched.director || '').toLowerCase();
     const lastLang = (lastWatched.language || '').toLowerCase();
 
-    const candidates = allMovies.filter(m => m.id !== lastWatched.id);
+    const candidates = allMovies.filter(m => m.id !== lastWatched.id && !m.isWatched);
 
     const scoredList: RecommendedMovie[] = candidates.map(candidate => {
       let score = 50; // baseline compatibility score

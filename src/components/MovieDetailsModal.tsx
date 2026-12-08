@@ -38,7 +38,11 @@ export const MovieDetailsModal: React.FC<MovieDetailsModalProps> = ({
   onWatchTrailer,
   onShareMovie
 }) => {
-  const [selectedScore, setSelectedScore] = useState<number>(movie.userRating || 19);
+  const [selectedScore, setSelectedScore] = useState<number>(movie.userRating ?? 16);
+
+  useEffect(() => {
+    setSelectedScore(movie.userRating ?? 16);
+  }, [movie.id, movie.userRating]);
 
   // Close on Escape key press
   useEffect(() => {
@@ -185,7 +189,7 @@ export const MovieDetailsModal: React.FC<MovieDetailsModalProps> = ({
                 {/* Header Badges */}
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-black uppercase px-2.5 py-1 rounded-lg bg-red-600 text-white">
-                    {movie.industry.toUpperCase()}
+                    {(movie.industry || 'cinema').toUpperCase()}
                   </span>
                   <span className="text-[10px] font-bold px-2.5 py-1 rounded-lg bg-white/5 border border-white/10 text-slate-300">
                     {movie.year}
@@ -239,30 +243,35 @@ export const MovieDetailsModal: React.FC<MovieDetailsModalProps> = ({
                 </div>
 
                 {/* 1-20 Rating Scale Selector */}
-                <div className="space-y-2 p-4 rounded-2xl bg-gradient-to-r from-red-600/10 to-amber-500/10 border border-white/10">
+                <div className="space-y-2.5 p-4 rounded-2xl bg-gradient-to-r from-red-600/10 to-amber-500/10 border border-white/10">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-white flex items-center gap-1.5">
                       <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
                       <span>Rate Film (1–20 Epic Scale):</span>
                     </span>
                     <span className="font-mono font-black text-base text-amber-400">
-                      {selectedScore}/20
+                      {movie.userRating ? `${selectedScore}/20` : `${selectedScore}/20 (Preview)`}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     <input
                       type="range"
                       min="1"
                       max="20"
                       value={selectedScore}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
-                        setSelectedScore(val);
-                        onRate(movie, val);
-                      }}
-                      className="w-full accent-red-500 cursor-pointer"
+                      onChange={(e) => setSelectedScore(Number(e.target.value))}
+                      onMouseUp={() => onRate(movie, selectedScore)}
+                      onTouchEnd={() => onRate(movie, selectedScore)}
+                      className="flex-1 accent-red-500 cursor-pointer"
                     />
+                    <button
+                      type="button"
+                      onClick={() => onRate(movie, selectedScore)}
+                      className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-extrabold text-xs transition-colors shrink-0"
+                    >
+                      {movie.userRating === selectedScore ? 'Saved' : 'Save Score'}
+                    </button>
                   </div>
                 </div>
 

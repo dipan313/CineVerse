@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Movie } from '../types/movie';
+import { WatchHistoryEntry } from '../db/cinemaDatabase';
 import { MovieCard } from './MovieCard';
 import { Eye, Search, SlidersHorizontal } from 'lucide-react';
 
 interface WatchedViewProps {
   movies: Movie[];
+  watchHistory?: WatchHistoryEntry[];
   onSelectMovie: (m: Movie) => void;
   onToggleWatchlist: (m: Movie) => void;
   onToggleWatched: (m: Movie) => void;
@@ -13,6 +15,7 @@ interface WatchedViewProps {
 
 export const WatchedView: React.FC<WatchedViewProps> = ({
   movies,
+  watchHistory = [],
   onSelectMovie,
   onToggleWatchlist,
   onToggleWatched,
@@ -21,9 +24,17 @@ export const WatchedView: React.FC<WatchedViewProps> = ({
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<'rating' | 'date' | 'year'>('rating');
 
+  const watchedAtMap = useMemo(() => {
+    const map = new Map<string, string>();
+    watchHistory.forEach(entry => {
+      map.set(entry.movieId, entry.watchedAt);
+    });
+    return map;
+  }, [watchHistory]);
+
   const watchedMovies = movies.filter(m => m.isWatched);
 
-  let filtered = watchedMovies.filter(m => {
+  const filtered = watchedMovies.filter(m => {
     if (search.trim() && !m.title.toLowerCase().includes(search.toLowerCase())) return false;
     return true;
   });
@@ -31,12 +42,13 @@ export const WatchedView: React.FC<WatchedViewProps> = ({
   filtered.sort((a, b) => {
     if (sortBy === 'rating') return (b.userRating || 0) - (a.userRating || 0);
     if (sortBy === 'year') return b.year - a.year;
-    return (b.dateAdded || '').localeCompare(a.dateAdded || '');
+    const dateA = watchedAtMap.get(a.id) || a.dateAdded || '';
+    const dateB = watchedAtMap.get(b.id) || b.dateAdded || '';
+    return dateB.localeCompare(dateA);
   });
 
   return (
     <div className="space-y-8 pb-16">
-      
       {/* Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-6">
         <div>
@@ -62,7 +74,7 @@ export const WatchedView: React.FC<WatchedViewProps> = ({
           <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400" />
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as any)}
+            onChange={(e) => setSortBy(e.target.value as 'rating' | 'date' | 'year')}
             className="bg-[#10121a] border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none"
           >
             <option value="rating">Score (Highest First) ↓</option>
@@ -93,7 +105,6 @@ export const WatchedView: React.FC<WatchedViewProps> = ({
           <p className="text-xs text-slate-400">Mark movies as watched to track your personal ratings.</p>
         </div>
       )}
-
     </div>
   );
 };

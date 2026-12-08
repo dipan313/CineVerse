@@ -3,7 +3,7 @@ import { Movie, IndustryCategory } from '../types/movie';
 import { HeroCarousel } from './HeroCarousel';
 import { MovieCard } from './MovieCard';
 import { RecommendationsSection } from './RecommendationsSection';
-import { Eye, Film, Star, Globe2, Sparkles, Zap, Flame, Shield, Compass, Search, X } from 'lucide-react';
+import { Eye, Film, Star, Compass, Search, X } from 'lucide-react';
 
 interface HomeViewProps {
   movies: Movie[];
@@ -17,6 +17,7 @@ interface HomeViewProps {
   onToggleWatched: (m: Movie) => void;
   onRate: (m: Movie, rating: number) => void;
   onShareMovie: (m: Movie) => void;
+  onWatchTrailer?: (youtubeId: string) => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
@@ -30,7 +31,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onToggleWatchlist,
   onToggleWatched,
   onRate,
-  onShareMovie
+  onShareMovie,
+  onWatchTrailer
 }) => {
   const [selectedIndustry, setSelectedIndustry] = useState<IndustryCategory>('all');
 
@@ -41,38 +43,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
     { id: 'bollywood', label: 'Bollywood (Hindi)', icon: '🇮🇳' },
     { id: 'tollywood', label: 'Tollywood / South', icon: '🔥' },
     { id: 'bengali', label: 'Bengali (বাংলা)', icon: '🌿' },
-    { id: 'international', label: 'International', icon: '🌍' },
+    { id: 'international', label: 'International', icon: '🌍' }
   ];
 
   const filteredMovies = useMemo(() => {
-    if (searchQuery.trim()) {
-      // If user typed a search query, show all matching search results regardless of category
-      if (selectedIndustry === 'all') return movies;
-      return movies.filter(m => m.industry === selectedIndustry);
-    }
+    // When searching, show all matching search results across industries unless user explicitly narrows by industry pill
     if (selectedIndustry === 'all') return movies;
     return movies.filter(m => m.industry === selectedIndustry);
-  }, [movies, selectedIndustry, searchQuery]);
+  }, [movies, selectedIndustry]);
 
-  // Compute stats
-  const ratedMovies = movies.filter(m => m.userRating);
+  const ratedMovies = movies.filter(m => typeof m.userRating === 'number');
   const avgRating = ratedMovies.length
-    ? (ratedMovies.reduce((acc, curr) => acc + (curr.userRating || 0), 0) / ratedMovies.length).toFixed(1)
-    : '19.4';
+    ? `${(ratedMovies.reduce((acc, curr) => acc + (curr.userRating || 0), 0) / ratedMovies.length).toFixed(1)}/20`
+    : '—';
 
   return (
     <div className="space-y-10 pb-16">
-      
-      {/* 1. Hero Carousel (hidden during active search to give maximum space to search results) */}
+      {/* 1. Hero Carousel */}
       {!searchQuery.trim() && (
         <HeroCarousel
           movies={movies}
           onSelectMovie={onSelectMovie}
           onToggleWatchlist={onToggleWatchlist}
+          onWatchTrailer={onWatchTrailer}
         />
       )}
 
-      {/* 2. Intelligent Movie Recommender (hidden during active search) */}
+      {/* 2. Intelligent Movie Recommender */}
       {!searchQuery.trim() && (
         <RecommendationsSection
           lastWatchedMovie={lastWatchedMovie}
@@ -84,7 +81,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         />
       )}
 
-      {/* 3. Personal Statistics Bar (hidden during active search) */}
+      {/* 3. Personal Statistics Bar */}
       {!searchQuery.trim() && (
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="p-4 rounded-2xl bg-gradient-to-r from-red-600/10 to-transparent border border-red-500/20 flex items-center justify-between">
@@ -119,8 +116,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <Star className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs text-slate-400 font-medium">Average Score</div>
-                <div className="text-xl font-heading font-extrabold text-white">{avgRating}/20</div>
+                <div className="text-xs text-slate-400 font-medium">Your Average Score</div>
+                <div className="text-xl font-heading font-extrabold text-white">{avgRating}</div>
               </div>
             </div>
             <div className="text-[10px] text-cyan-400/80 font-mono font-bold">MASTER SCALE</div>
@@ -140,20 +137,31 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 Search Results for "{searchQuery}"
               </h3>
               <p className="text-xs text-slate-400">
-                Showing {filteredMovies.length} matching {filteredMovies.length === 1 ? 'title' : 'titles'} across global cinema
+                Showing {filteredMovies.length} matching {filteredMovies.length === 1 ? 'title' : 'titles'}
+                {selectedIndustry !== 'all' ? ` in ${selectedIndustry.toUpperCase()}` : ' across global cinema'}
               </p>
             </div>
           </div>
 
-          {onClearSearch && (
-            <button
-              onClick={onClearSearch}
-              className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Clear Search</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {selectedIndustry !== 'all' && (
+              <button
+                onClick={() => setSelectedIndustry('all')}
+                className="px-3 py-1.5 rounded-xl bg-red-600/20 hover:bg-red-600/30 text-red-300 text-xs font-bold transition-all"
+              >
+                All Industries ({movies.length})
+              </button>
+            )}
+            {onClearSearch && (
+              <button
+                onClick={onClearSearch}
+                className="px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-300 hover:text-white text-xs font-bold transition-all flex items-center gap-1.5"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Clear Search</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -207,20 +215,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
         ) : (
           <div className="py-16 text-center space-y-3 bg-[#10121a]/50 rounded-3xl border border-white/5">
             <Search className="w-10 h-10 text-slate-600 mx-auto" />
-            <h3 className="font-heading font-bold text-lg text-white">No Movies Found Matching "{searchQuery}"</h3>
-            <p className="text-xs text-slate-400">Try searching for Marvel, DC, Nolan, Satyajit Ray, RRR, or clear your search.</p>
-            {onClearSearch && (
-              <button
-                onClick={onClearSearch}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-md inline-block mt-2"
-              >
-                Show All Movies
-              </button>
-            )}
+            <h3 className="font-heading font-bold text-lg text-white">
+              {searchQuery.trim() ? `No Movies Found Matching "${searchQuery}"` : 'No Movies Found in This Category'}
+            </h3>
+            <p className="text-xs text-slate-400">
+              Try searching for Marvel, DC, Nolan, Satyajit Ray, RRR, or switch back to All Cinema.
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              {selectedIndustry !== 'all' && (
+                <button
+                  onClick={() => setSelectedIndustry('all')}
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs"
+                >
+                  Reset Industry Filter
+                </button>
+              )}
+              {onClearSearch && searchQuery.trim() && (
+                <button
+                  onClick={onClearSearch}
+                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold text-xs shadow-md"
+                >
+                  Show All Movies
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
-
     </div>
   );
 };

@@ -71,19 +71,36 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
   // Voice Recording States
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
-  const recordingTimerRef = useRef<any>(null);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingSecondsRef = useRef<number>(0);
+  const createdObjectUrlsRef = useRef<string[]>([]);
 
-  // Theater / Movie Room Player State (NO AUTO PLAY)
-  const [roomSourceType, setRoomSourceType] = useState<'none' | 'youtube' | 'local_file'>('none');
-  const [activeYoutubeId, setActiveYoutubeId] = useState<string>('');
+  // Theater / Movie Room input controls (actual playback state lives in activeCommunity.movieRoom)
   const [youtubeInputUrl, setYoutubeInputUrl] = useState('');
-  const [localVideoUrl, setLocalVideoUrl] = useState<string | null>(null);
-  const [localFileName, setLocalFileName] = useState<string>('');
   const [selectedCatalogMovieId, setSelectedCatalogMovieId] = useState<string>('');
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Revoke any object URLs created for local video/audio on unmount
+  useEffect(() => {
+    const urlsRef = createdObjectUrlsRef;
+    return () => {
+      urlsRef.current.forEach(url => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  // Close Create Community modal on Escape
+  useEffect(() => {
+    if (!isCreateModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsCreateModalOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isCreateModalOpen]);
 
   const activeCommunity = useMemo(() => {
     return joinedCommunities.find(c => c.id === selectedCommunityId) || joinedCommunities[0] || communities.find(c => c.id === selectedCommunityId) || communities[0];
@@ -104,8 +121,10 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
   // Voice recording timer
   useEffect(() => {
     if (isRecording) {
+      recordingSecondsRef.current = 0;
       recordingTimerRef.current = setInterval(() => {
-        setRecordingSeconds(prev => prev + 1);
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
       }, 1000);
     } else {
       if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
@@ -117,41 +136,41 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
   }, [isRecording]);
 
   const handleStartRecording = async () => {
+    setVoiceError(null);
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const mediaRecorder = new MediaRecorder(stream);
-        mediaRecorderRef.current = mediaRecorder;
-        audioChunksRef.current = [];
-
-        mediaRecorder.ondataavailable = (event) => {
-          if (event.data.size > 0) {
-            audioChunksRef.current.push(event.data);
-          }
-        };
-
-        mediaRecorder.onstop = () => {
-          const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
-          const audioUrl = URL.createObjectURL(audioBlob);
-          sendVoiceMessage(audioUrl, recordingSeconds || 4);
-          stream.getTracks().forEach(track => track.stop());
-        };
-
-        mediaRecorder.start();
-        setIsRecording(true);
-      } else {
-        setIsRecording(true);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        setVoiceError('Audio recording is not supported in this browser.');
+        return;
       }
-    } catch {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mediaRecorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = mediaRecorder;
+      audioChunksRef.current = [];
+
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      mediaRecorder.onstop = () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+        const audioUrl = URL.createObjectURL(audioBlob);
+        createdObjectUrlsRef.current.push(audioUrl);
+        sendVoiceMessage(audioUrl, Math.max(1, recordingSecondsRef.current));
+        stream.getTracks().forEach(track => track.stop());
+      };
+
+      mediaRecorder.start();
       setIsRecording(true);
+    } catch {
+      setVoiceError('Microphone access was denied. Enable mic permissions to record voice notes.');
     }
   };
 
   const handleStopRecording = () => {
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
       mediaRecorderRef.current.stop();
-    } else {
-      sendVoiceMessage('simulated_audio', recordingSeconds || 5);
     }
     setIsRecording(false);
   };
@@ -252,6 +271,8 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
     setNewCommName('');
     setNewCommTagline('');
     setNewCommDesc('');
+    setNewCommAvatar('');
+    setNewCommBanner('');
   };
 
   const handleJoinCommunity = (commId: string) => {
@@ -263,36 +284,51 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
   };
 
   const handleLeaveCommunity = (commId: string) => {
-    cinemaDb.leaveCommunity(commId);
     const remaining = joinedCommunities.filter(c => c.id !== commId);
+    cinemaDb.leaveCommunity(commId);
     if (remaining.length > 0) {
       setSelectedCommunityId(remaining[0].id);
     } else {
+      setSelectedCommunityId('');
       setViewMode('explore');
     }
   };
 
   const handleLocalVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (file && activeCommunity) {
       const url = URL.createObjectURL(file);
-      setLocalVideoUrl(url);
-      setLocalFileName(file.name);
-      setRoomSourceType('local_file');
+      createdObjectUrlsRef.current.push(url);
+      cinemaDb.updateCommunityMovieRoom(activeCommunity.id, {
+        isOpen: true,
+        sourceType: 'local_file',
+        localVideoUrl: url,
+        localVideoFileName: file.name,
+        youtubeId: undefined,
+        isPlaying: true
+      });
     }
   };
 
   const handlePlayCatalogMovie = (movieId: string) => {
+    if (!activeCommunity) return;
     const m = allMovies.find(item => item.id === movieId);
     if (m && m.trailerYoutubeId) {
-      setActiveYoutubeId(m.trailerYoutubeId);
-      setRoomSourceType('youtube');
+      cinemaDb.updateCommunityMovieRoom(activeCommunity.id, {
+        isOpen: true,
+        sourceType: 'youtube',
+        activeMovie: m,
+        youtubeId: m.trailerYoutubeId,
+        localVideoUrl: undefined,
+        localVideoFileName: undefined,
+        isPlaying: true
+      });
     }
   };
 
   const handlePlayCustomYoutube = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!youtubeInputUrl.trim()) return;
+    if (!youtubeInputUrl.trim() || !activeCommunity) return;
 
     let id = youtubeInputUrl.trim();
     if (id.includes('v=')) {
@@ -301,9 +337,28 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
       id = id.split('youtu.be/')[1]?.split('?')[0] || id;
     }
 
-    setActiveYoutubeId(id);
-    setRoomSourceType('youtube');
+    cinemaDb.updateCommunityMovieRoom(activeCommunity.id, {
+      isOpen: true,
+      sourceType: 'youtube',
+      youtubeId: id,
+      localVideoUrl: undefined,
+      localVideoFileName: undefined,
+      isPlaying: true
+    });
     setYoutubeInputUrl('');
+  };
+
+  const handleStopTheater = () => {
+    if (!activeCommunity) return;
+    cinemaDb.updateCommunityMovieRoom(activeCommunity.id, {
+      isOpen: false,
+      youtubeId: undefined,
+      localVideoUrl: undefined,
+      localVideoFileName: undefined,
+      activeMovie: undefined,
+      isPlaying: false
+    });
+    setSelectedCatalogMovieId('');
   };
 
   // Filtered communities in Explore Mode
@@ -685,15 +740,22 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
                                 : 'bg-[#181c30] text-slate-200 border border-white/10 rounded-bl-none'
                             }`}>
                               {msg.voiceMessage ? (
-                                <div className="flex items-center gap-2 py-0.5">
-                                  <div className="p-1.5 rounded-lg bg-white/10 text-amber-300">
-                                    <Volume2 className="w-3.5 h-3.5" />
-                                  </div>
-                                  <div>
-                                    <span className="text-[10px] font-mono text-amber-300 block">
+                                <div className="space-y-1.5 py-0.5 min-w-[200px]">
+                                  <div className="flex items-center gap-2">
+                                    <div className="p-1.5 rounded-lg bg-white/10 text-amber-300">
+                                      <Volume2 className="w-3.5 h-3.5" />
+                                    </div>
+                                    <span className="text-[10px] font-mono text-amber-300">
                                       Voice Note ({msg.voiceMessage.durationSeconds}s)
                                     </span>
                                   </div>
+                                  {msg.voiceMessage.audioBlobUrl && msg.voiceMessage.audioBlobUrl !== 'simulated_audio' && (
+                                    <audio
+                                      controls
+                                      src={msg.voiceMessage.audioBlobUrl}
+                                      className="w-full h-8 max-w-[240px]"
+                                    />
+                                  )}
                                 </div>
                               ) : (
                                 <p>{msg.content}</p>
@@ -707,7 +769,15 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
                   </div>
 
                   {/* Pinned Chat Input */}
-                  <div className="p-2.5 sm:p-3 bg-[#121526] border-t border-white/10 shrink-0">
+                  <div className="p-2.5 sm:p-3 bg-[#121526] border-t border-white/10 shrink-0 space-y-2">
+                    {voiceError && (
+                      <div className="px-3 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-[11px] text-red-300 flex items-center justify-between">
+                        <span>{voiceError}</span>
+                        <button type="button" onClick={() => setVoiceError(null)} className="text-red-400 hover:text-white ml-2">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                     {isRecording ? (
                       <div className="flex items-center justify-between p-2.5 rounded-xl bg-red-950/60 border border-red-500/40 animate-pulse">
                         <div className="flex items-center gap-2">
@@ -769,6 +839,12 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
                     </p>
                   </div>
 
+                  {voiceError && (
+                    <div className="px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300 max-w-sm">
+                      {voiceError}
+                    </div>
+                  )}
+
                   {isRecording ? (
                     <div className="space-y-3">
                       <div className="text-red-400 font-mono text-base font-black animate-pulse">
@@ -799,17 +875,17 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
                   
                   {/* Screen */}
                   <div className="aspect-video max-h-[46vh] w-full rounded-2xl bg-black border border-white/10 overflow-hidden shadow-2xl relative flex items-center justify-center">
-                    {roomSourceType === 'youtube' && activeYoutubeId ? (
+                    {activeCommunity?.movieRoom?.isOpen && activeCommunity.movieRoom.sourceType === 'youtube' && activeCommunity.movieRoom.youtubeId ? (
                       <iframe
-                        src={`https://www.youtube.com/embed/${activeYoutubeId}?autoplay=1&mute=0&controls=1`}
+                        src={`https://www.youtube.com/embed/${activeCommunity.movieRoom.youtubeId}?autoplay=1&mute=0&controls=1`}
                         title="Community Movie Stream"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         allowFullScreen
                         className="w-full h-full"
                       />
-                    ) : roomSourceType === 'local_file' && localVideoUrl ? (
+                    ) : activeCommunity?.movieRoom?.isOpen && activeCommunity.movieRoom.sourceType === 'local_file' && activeCommunity.movieRoom.localVideoUrl ? (
                       <video
-                        src={localVideoUrl}
+                        src={activeCommunity.movieRoom.localVideoUrl}
                         controls
                         autoPlay
                         className="w-full h-full object-contain"
@@ -852,13 +928,17 @@ export const CommunitiesView: React.FC<CommunitiesViewProps> = ({
 
                       <label className="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-300 font-bold text-xs cursor-pointer transition-all flex items-center gap-1 shrink-0">
                         <Upload className="w-3 h-3" />
-                        <span>{localFileName ? localFileName.slice(0, 12) + '...' : 'Upload Video'}</span>
+                        <span>
+                          {activeCommunity?.movieRoom?.localVideoFileName
+                            ? activeCommunity.movieRoom.localVideoFileName.slice(0, 12) + '...'
+                            : 'Upload Video'}
+                        </span>
                         <input type="file" accept="video/*" onChange={handleLocalVideoUpload} className="hidden" />
                       </label>
 
-                      {roomSourceType !== 'none' && (
+                      {activeCommunity?.movieRoom?.isOpen && (
                         <button
-                          onClick={() => { setRoomSourceType('none'); setActiveYoutubeId(''); setLocalVideoUrl(null); }}
+                          onClick={handleStopTheater}
                           className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-red-600/20 text-slate-400 hover:text-red-400 text-xs font-bold border border-white/10 transition-colors"
                         >
                           Stop

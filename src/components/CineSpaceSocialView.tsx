@@ -1,20 +1,12 @@
 import React, { useState } from 'react';
 import { CineSpacePost, Movie, UserProfile } from '../types/movie';
 import { cinemaDb } from '../db/cinemaDatabase';
-import { 
-  Sparkles, 
-  Send, 
-  Film, 
-  Flame, 
-  Heart, 
-  Crown, 
-  MessageSquare, 
-  Share2, 
-  TrendingUp, 
-  Trophy, 
-  Plus, 
-  CheckCircle,
-  Tag
+import {
+  Sparkles,
+  Send,
+  MessageSquare,
+  Trophy,
+  Plus
 } from 'lucide-react';
 
 interface CineSpaceSocialViewProps {
@@ -34,7 +26,9 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
   const [isPosting, setIsPosting] = useState(false);
   const [postContent, setPostContent] = useState('');
   const [selectedMovieId, setSelectedMovieId] = useState<string>('');
-  const [userRole, setUserRole] = useState<CineSpacePost['author']['role']>('Pro Cinephile');
+  const [userRole, setUserRole] = useState<'Community Member' | 'Pro Cinephile' | 'Film Critic'>('Pro Cinephile');
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
+  const [commentInputs, setCommentInputs] = useState<Record<string, string>>({});
 
   const handleCreatePost = (e: React.FormEvent) => {
     e.preventDefault();
@@ -43,20 +37,21 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
     const taggedMovie = allMovies.find(m => m.id === selectedMovieId);
 
     const newPost: CineSpacePost = {
-      id: 'post_' + Date.now(),
+      id: `post_${Date.now()}`,
       author: {
         id: currentUser.id,
         name: currentUser.displayName,
         avatar: currentUser.avatarUrl,
         friendCode: currentUser.friendCode,
         role: userRole,
-        badgeColor: userRole === 'Verified Filmmaker' || userRole === 'Director' ? 'bg-red-600' : 'bg-blue-600'
+        badgeColor: userRole === 'Film Critic' ? 'bg-purple-600' : 'bg-blue-600'
       },
       content: postContent.trim(),
       taggedMovie,
-      reactions: { fire: 1, heart: 1, crown: 0, popcorn: 0, mindblown: 0 },
-      userReactions: ['fire'],
+      reactions: { fire: 0, heart: 0, crown: 0, popcorn: 0, mindblown: 0 },
+      userReactions: [],
       commentsCount: 0,
+      comments: [],
       createdAt: 'Just now'
     };
 
@@ -70,9 +65,24 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
     cinemaDb.togglePostReaction(postId, reactionKey);
   };
 
+  const handleAddComment = (e: React.FormEvent, postId: string) => {
+    e.preventDefault();
+    const text = (commentInputs[postId] || '').trim();
+    if (!text) return;
+
+    cinemaDb.addCineSpaceComment(postId, {
+      id: `cmt_${Date.now()}`,
+      authorName: currentUser.displayName,
+      authorAvatar: currentUser.avatarUrl,
+      content: text,
+      createdAt: 'Just now'
+    });
+
+    setCommentInputs(prev => ({ ...prev, [postId]: '' }));
+  };
+
   return (
     <div className="space-y-8 pb-16">
-      
       {/* Top Banner */}
       <div className="p-8 rounded-3xl bg-gradient-to-r from-[#17091f] via-[#120e24] to-[#09152b] border border-white/10 shadow-2xl relative overflow-hidden">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
@@ -99,13 +109,10 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
         </div>
       </div>
 
-      {/* Main Layout: Social Feed + Community Ratings Chart */}
+      {/* Main Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-        
         {/* Left Column: CineSpace Feed (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
-          
-          {/* New Post Creation Drawer */}
           {isPosting && (
             <div className="p-6 rounded-3xl bg-[#0f121d] border border-red-500/40 shadow-2xl animate-in slide-in-from-top-4 space-y-4">
               <div className="flex items-center justify-between">
@@ -119,13 +126,12 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
                 <div className="flex gap-2">
                   <select
                     value={userRole}
-                    onChange={(e) => setUserRole(e.target.value as any)}
+                    onChange={(e) => setUserRole(e.target.value as 'Community Member' | 'Pro Cinephile' | 'Film Critic')}
                     className="bg-[#181c2e] border border-white/15 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-red-500"
                   >
                     <option value="Pro Cinephile">Pro Cinephile</option>
-                    <option value="Verified Filmmaker">Verified Filmmaker</option>
-                    <option value="Director">Director / Screenwriter</option>
                     <option value="Film Critic">Film Critic</option>
+                    <option value="Community Member">Community Member</option>
                   </select>
 
                   <select
@@ -166,123 +172,146 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
 
           {/* Social Posts Feed */}
           <div className="space-y-4">
-            {posts.map(post => (
-              <div
-                key={post.id}
-                className="p-6 rounded-3xl bg-[#0f121d] border border-white/10 hover:border-white/20 transition-all shadow-xl space-y-4"
-              >
-                {/* Author Bar */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={post.author.avatar}
-                      alt={post.author.name}
-                      className="w-10 h-10 rounded-2xl bg-slate-800 border border-white/10"
-                    />
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h4 className="font-bold text-sm text-white">{post.author.name}</h4>
-                        <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded text-white ${post.author.badgeColor || 'bg-blue-600'}`}>
-                          {post.author.role}
+            {posts.map(post => {
+              const isCommentsOpen = expandedCommentsPostId === post.id;
+              const postComments = post.comments || [];
+
+              return (
+                <div
+                  key={post.id}
+                  className="p-6 rounded-3xl bg-[#0f121d] border border-white/10 hover:border-white/20 transition-all shadow-xl space-y-4"
+                >
+                  {/* Author Bar */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={post.author.avatar}
+                        alt={post.author.name}
+                        className="w-10 h-10 rounded-2xl bg-slate-800 border border-white/10"
+                      />
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <h4 className="font-bold text-sm text-white">{post.author.name}</h4>
+                          <span className={`text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded text-white ${post.author.badgeColor || 'bg-blue-600'}`}>
+                            {post.author.role}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                          <span className="font-mono">{post.author.friendCode}</span>
+                          <span>•</span>
+                          <span>{post.createdAt}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Content */}
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
+                    {post.content}
+                  </p>
+
+                  {/* Tagged Movie Card Attachment */}
+                  {post.taggedMovie && (
+                    <div
+                      onClick={() => onSelectMovie(post.taggedMovie!)}
+                      className="p-3 rounded-2xl bg-black/40 border border-white/10 hover:border-red-500/40 transition-all cursor-pointer flex items-center gap-3"
+                    >
+                      <img
+                        src={post.taggedMovie.poster}
+                        alt={post.taggedMovie.title}
+                        className="w-12 h-16 object-cover rounded-xl border border-white/10 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-red-600 text-white inline-block mb-1">
+                          {(post.taggedMovie.industry || 'cinema').toUpperCase()}
                         </span>
-                      </div>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                        <span className="font-mono">{post.author.friendCode}</span>
-                        <span>•</span>
-                        <span>{post.createdAt}</span>
+                        <h5 className="font-bold text-xs text-white truncate">{post.taggedMovie.title}</h5>
+                        <p className="text-[11px] text-slate-400">{post.taggedMovie.year} • ⭐ {post.taggedMovie.imdbRating} IMDB</p>
                       </div>
                     </div>
-                  </div>
-                </div>
+                  )}
 
-                {/* Content */}
-                <p className="text-xs sm:text-sm text-slate-200 leading-relaxed whitespace-pre-wrap">
-                  {post.content}
-                </p>
-
-                {/* Tagged Movie Card Attachment */}
-                {post.taggedMovie && (
-                  <div
-                    onClick={() => onSelectMovie(post.taggedMovie!)}
-                    className="p-3 rounded-2xl bg-black/40 border border-white/10 hover:border-red-500/40 transition-all cursor-pointer flex items-center gap-3"
-                  >
-                    <img
-                      src={post.taggedMovie.poster}
-                      alt={post.taggedMovie.title}
-                      className="w-12 h-16 object-cover rounded-xl border border-white/10 shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded bg-red-600 text-white inline-block mb-1">
-                        {post.taggedMovie.industry.toUpperCase()}
-                      </span>
-                      <h5 className="font-bold text-xs text-white truncate">{post.taggedMovie.title}</h5>
-                      <p className="text-[11px] text-slate-400">{post.taggedMovie.year} • ⭐ {post.taggedMovie.imdbRating} IMDB</p>
+                  {/* Reactions Footer */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/5 text-xs text-slate-400">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(
+                        [
+                          { key: 'fire', emoji: '🔥', activeClass: 'bg-amber-500/20 border-amber-500/40 text-amber-400 font-bold' },
+                          { key: 'heart', emoji: '❤️', activeClass: 'bg-red-500/20 border-red-500/40 text-red-400 font-bold' },
+                          { key: 'crown', emoji: '👑', activeClass: 'bg-yellow-500/20 border-yellow-500/40 text-yellow-400 font-bold' },
+                          { key: 'popcorn', emoji: '🍿', activeClass: 'bg-orange-500/20 border-orange-500/40 text-orange-300 font-bold' },
+                          { key: 'mindblown', emoji: '⚡', activeClass: 'bg-cyan-500/20 border-cyan-500/40 text-cyan-400 font-bold' }
+                        ] as const
+                      ).map(item => (
+                        <button
+                          key={item.key}
+                          onClick={() => handleReaction(post.id, item.key)}
+                          className={`px-2.5 py-1 rounded-xl border transition-all flex items-center gap-1.5 ${
+                            post.userReactions.includes(item.key)
+                              ? item.activeClass
+                              : 'bg-white/5 border-white/5 hover:bg-white/10 text-slate-300'
+                          }`}
+                        >
+                          <span>{item.emoji}</span>
+                          <span>{post.reactions[item.key]}</span>
+                        </button>
+                      ))}
                     </div>
-                  </div>
-                )}
-
-                {/* Reactions Footer */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/5 text-xs text-slate-400">
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => handleReaction(post.id, 'fire')}
-                      className={`px-2.5 py-1 rounded-xl border transition-all flex items-center gap-1.5 ${
-                        post.userReactions.includes('fire')
-                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-400 font-bold'
-                          : 'bg-white/5 border-white/5 hover:bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      <span>🔥</span>
-                      <span>{post.reactions.fire}</span>
-                    </button>
 
                     <button
-                      onClick={() => handleReaction(post.id, 'heart')}
-                      className={`px-2.5 py-1 rounded-xl border transition-all flex items-center gap-1.5 ${
-                        post.userReactions.includes('heart')
-                          ? 'bg-red-500/20 border-red-500/40 text-red-400 font-bold'
-                          : 'bg-white/5 border-white/5 hover:bg-white/10 text-slate-300'
-                      }`}
+                      type="button"
+                      onClick={() => setExpandedCommentsPostId(isCommentsOpen ? null : post.id)}
+                      className="flex items-center gap-1.5 text-slate-300 hover:text-white text-xs px-2.5 py-1 rounded-xl bg-white/5 hover:bg-white/10 transition-colors"
                     >
-                      <span>❤️</span>
-                      <span>{post.reactions.heart}</span>
-                    </button>
-
-                    <button
-                      onClick={() => handleReaction(post.id, 'crown')}
-                      className={`px-2.5 py-1 rounded-xl border transition-all flex items-center gap-1.5 ${
-                        post.userReactions.includes('crown')
-                          ? 'bg-yellow-500/20 border-yellow-500/40 text-yellow-400 font-bold'
-                          : 'bg-white/5 border-white/5 hover:bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      <span>👑</span>
-                      <span>{post.reactions.crown}</span>
-                    </button>
-
-                    <button
-                      onClick={() => handleReaction(post.id, 'mindblown')}
-                      className={`px-2.5 py-1 rounded-xl border transition-all flex items-center gap-1.5 ${
-                        post.userReactions.includes('mindblown')
-                          ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-400 font-bold'
-                          : 'bg-white/5 border-white/5 hover:bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      <span>⚡</span>
-                      <span>{post.reactions.mindblown}</span>
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>{postComments.length || post.commentsCount} Comments</span>
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1.5 text-slate-400 text-xs">
-                    <MessageSquare className="w-3.5 h-3.5" />
-                    <span>{post.commentsCount} Comments</span>
-                  </div>
+                  {/* Interactive Comments Drawer */}
+                  {isCommentsOpen && (
+                    <div className="pt-3 border-t border-white/10 space-y-3 animate-in fade-in">
+                      <div className="space-y-2 max-h-48 overflow-y-auto">
+                        {postComments.length === 0 ? (
+                          <p className="text-[11px] text-slate-500">No comments yet. Be the first to reply!</p>
+                        ) : (
+                          postComments.map(cmt => (
+                            <div key={cmt.id} className="p-2.5 rounded-xl bg-black/30 border border-white/5 flex gap-2.5">
+                              <img src={cmt.authorAvatar} alt={cmt.authorName} className="w-6 h-6 rounded-full bg-slate-800 shrink-0" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 text-[10px]">
+                                  <span className="font-bold text-white">{cmt.authorName}</span>
+                                  <span className="text-slate-500">{cmt.createdAt}</span>
+                                </div>
+                                <p className="text-xs text-slate-300 mt-0.5">{cmt.content}</p>
+                              </div>
+                            </div>
+                          ))
+                        )}
+                      </div>
+
+                      <form onSubmit={(e) => handleAddComment(e, post.id)} className="flex gap-2">
+                        <input
+                          type="text"
+                          value={commentInputs[post.id] || ''}
+                          onChange={(e) => setCommentInputs(prev => ({ ...prev, [post.id]: e.target.value }))}
+                          placeholder="Write a comment..."
+                          className="flex-1 bg-[#141724] border border-white/10 rounded-xl px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-red-500"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!(commentInputs[post.id] || '').trim()}
+                          className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-500 disabled:opacity-40 text-white text-xs font-bold"
+                        >
+                          Reply
+                        </button>
+                      </form>
+                    </div>
+                  )}
                 </div>
-
-              </div>
-            ))}
+              );
+            })}
           </div>
-
         </div>
 
         {/* Right Column: CineVerse Community Ratings Chart (5 cols) */}
@@ -292,7 +321,7 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
               <Trophy className="w-5 h-5 text-amber-400" />
               <div>
                 <h3 className="font-heading font-black text-sm text-white">CineVerse Reaction Score</h3>
-                <p className="text-[10px] text-slate-400">Ranked purely by CineVerse audience reviews</p>
+                <p className="text-[10px] text-slate-400">Ranked by user scores & CineSpace reactions</p>
               </div>
             </div>
             <span className="text-[10px] font-mono font-bold text-amber-400 px-2 py-0.5 rounded bg-black/60">
@@ -310,11 +339,14 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
                 }}
                 className="p-3.5 rounded-2xl bg-[#0f121d] border border-white/5 hover:border-red-500/30 transition-all cursor-pointer flex items-center gap-3.5 shadow-lg group"
               >
-                {/* Rank Badge */}
                 <div className={`w-8 h-8 rounded-xl font-black text-xs flex items-center justify-center shrink-0 ${
                   idx === 0
                     ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30'
-                    : (idx === 1 ? 'bg-slate-300 text-black' : (idx === 2 ? 'bg-amber-700 text-white' : 'bg-white/5 text-slate-400'))
+                    : idx === 1
+                      ? 'bg-slate-300 text-black'
+                      : idx === 2
+                        ? 'bg-amber-700 text-white'
+                        : 'bg-white/5 text-slate-400'
                 }`}>
                   #{idx + 1}
                 </div>
@@ -336,21 +368,18 @@ export const CineSpaceSocialView: React.FC<CineSpaceSocialViewProps> = ({
                   </div>
 
                   <p className="text-[10px] text-slate-400 mt-0.5">
-                    {rating.year} • {rating.industry.toUpperCase()} • {rating.positiveReactionPercentage}% Positivity
+                    {rating.year} • {(rating.industry || 'cinema').toUpperCase()} • {rating.positiveReactionPercentage}% Positivity
                   </p>
 
                   <div className="text-[9px] text-emerald-400 font-semibold mt-1">
-                    {rating.topAudienceVerdict} ({rating.totalUserVotes} Votes)
+                    {rating.topAudienceVerdict} ({rating.totalUserVotes} Signals)
                   </div>
                 </div>
               </div>
             ))}
           </div>
-
         </div>
-
       </div>
-
     </div>
   );
 };

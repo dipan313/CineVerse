@@ -178,6 +178,14 @@ export interface Community {
   createdAt: string;
 }
 
+export interface CineSpaceComment {
+  id: string;
+  authorName: string;
+  authorAvatar: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface CineSpacePost {
   id: string;
   author: {
@@ -200,6 +208,7 @@ export interface CineSpacePost {
   };
   userReactions: string[];
   commentsCount: number;
+  comments?: CineSpaceComment[];
   createdAt: string;
 }
 
@@ -215,12 +224,24 @@ export interface CineVerseCommunityRating {
   topAudienceVerdict: string;
 }
 
+export type CinePediaBadge =
+  | 'VERIFIED TRUE'
+  | 'BUSTED MYTH'
+  | 'CANON CONFIRMED'
+  | 'BEHIND THE SCENES'
+  | 'BOX OFFICE FACT'
+  | 'CATALOG FACT'
+  | 'NEEDS LIVE AI';
+
 export interface CinePediaMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
-  badge?: 'VERIFIED TRUE' | 'BUSTED MYTH' | 'CANON CONFIRMED' | 'BEHIND THE SCENES' | 'BOX OFFICE FACT';
+  badge?: CinePediaBadge;
+  summary?: string;
+  sourceLabel?: string;
+  relatedMovieId?: string;
 }
 
 export interface SyncMetadata {
@@ -239,5 +260,6 @@ export type RmovieTab =
   | 'watchlist' 
   | 'cinespace' 
   | 'communities' 
+  | 'friends'
   | 'franchises' 
   | 'leaderboard';

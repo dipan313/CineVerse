@@ -1,12 +1,13 @@
-import { 
-  Movie, 
-  Franchise, 
-  Friend, 
-  FriendRequest, 
-  SharedMovieRecommendation, 
-  Community, 
+import {
+  Movie,
+  Franchise,
+  Friend,
+  FriendRequest,
+  SharedMovieRecommendation,
+  Community,
   ChatMessage,
   CineSpacePost,
+  CineSpaceComment,
   CineVerseCommunityRating,
   CinePediaMessage,
   SyncMetadata
@@ -44,9 +45,14 @@ export interface DatabaseState {
   version: number;
 }
 
-const DB_STORAGE_KEY = 'cineverse_db_v22';
+const DB_STORAGE_PREFIX = 'cineverse_db_v23_';
+let dbSeq = 0;
+function uniqueId(prefix: string): string {
+  dbSeq += 1;
+  return `${prefix}_${Date.now()}_${dbSeq}`;
+}
 
-// Seed Initial Preset Communities (All unjoined by default for new users)
+// Seed Initial Preset Communities (All unjoined by default)
 const initialPresetCommunities: Community[] = [
   {
     id: 'comm_mcu_multiverse',
@@ -186,7 +192,6 @@ const initialPresetCommunities: Community[] = [
   }
 ];
 
-// Seed Initial CineSpace Social Posts (Filmmakers & Cinephiles)
 const initialCineSpacePosts: CineSpacePost[] = [
   {
     id: 'post_1',
@@ -201,8 +206,24 @@ const initialCineSpacePosts: CineSpacePost[] = [
     content: 'Building the visual language for Avengers: Doomsday. Exploring how Victor von Doom’s technological sorcery will visually clash with the Marvel multiverse. What comic run do you want to see adapted most?',
     taggedMovie: allMultilingualCatalog.find(m => m.id === 'mcu-avengers-doomsday'),
     reactions: { fire: 342, heart: 218, crown: 189, popcorn: 94, mindblown: 512 },
-    userReactions: ['fire', 'crown'],
-    commentsCount: 88,
+    userReactions: [],
+    commentsCount: 2,
+    comments: [
+      {
+        id: 'cmt_1',
+        authorName: 'MultiverseWatcher',
+        authorAvatar: 'https://api.dicebear.com/7.x/bottts/svg?seed=MultiverseWatcher',
+        content: 'Hickman’s 2015 Secret Wars + Time Runs Out would be incredible on IMAX!',
+        createdAt: '1 hour ago'
+      },
+      {
+        id: 'cmt_2',
+        authorName: 'StarkArchive',
+        authorAvatar: 'https://api.dicebear.com/7.x/bottts/svg?seed=StarkArchive',
+        content: 'Hoping Doctor Doom gets a proper Latveria introduction first.',
+        createdAt: '45 mins ago'
+      }
+    ],
     createdAt: '2 hours ago'
   },
   {
@@ -218,8 +239,17 @@ const initialCineSpacePosts: CineSpacePost[] = [
     content: 'Emotion is the core of any visual spectacle. When creating the bridge and animal attack sequences in RRR, every single camera angle had to serve the brotherhood between Ram and Bheem.',
     taggedMovie: allMultilingualCatalog.find(m => m.id === 'tollywood-rrr'),
     reactions: { fire: 580, heart: 420, crown: 310, popcorn: 110, mindblown: 290 },
-    userReactions: ['heart'],
-    commentsCount: 142,
+    userReactions: [],
+    commentsCount: 1,
+    comments: [
+      {
+        id: 'cmt_3',
+        authorName: 'TollywoodCinephile',
+        authorAvatar: 'https://api.dicebear.com/7.x/bottts/svg?seed=TollywoodCinephile',
+        content: 'That interval block still gives goosebumps every rewatch!',
+        createdAt: '3 hours ago'
+      }
+    ],
     createdAt: '5 hours ago'
   },
   {
@@ -236,47 +266,41 @@ const initialCineSpacePosts: CineSpacePost[] = [
     taggedMovie: allMultilingualCatalog.find(m => m.id === 'bengali-baishe-srabon'),
     reactions: { fire: 190, heart: 240, crown: 120, popcorn: 45, mindblown: 85 },
     userReactions: [],
-    commentsCount: 64,
+    commentsCount: 0,
+    comments: [],
     createdAt: 'Yesterday'
   }
 ];
 
 class CinemaDatabase {
+  private activeUserId: string = 'anonymous';
   private state: DatabaseState;
   private listeners: Array<(state: DatabaseState) => void> = [];
 
   constructor() {
-    this.state = this.loadInitialState();
+    this.state = this.loadInitialState(this.activeUserId);
   }
 
-  private loadInitialState(): DatabaseState {
-    try {
-      const saved = localStorage.getItem(DB_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as DatabaseState;
-        if (parsed && Array.isArray(parsed.movies) && parsed.movies.length > 0) {
-          const existingIds = new Set(parsed.movies.map(m => m.id));
-          const missing = allMultilingualCatalog.filter(m => !existingIds.has(m.id));
-          
-          return {
-            ...parsed,
-            movies: [...parsed.movies, ...missing],
-            franchises: initialFranchises,
-            communities: parsed.communities?.length ? parsed.communities : initialPresetCommunities,
-            cinespacePosts: parsed.cinespacePosts?.length ? parsed.cinespacePosts : initialCineSpacePosts,
-            cinepediaHistory: parsed.cinepediaHistory || [],
-            directMessages: parsed.directMessages || {},
-            syncMetadata: parsed.syncMetadata || weeklySyncEngine.getSyncMetadata()
-          };
-        }
-      }
-    } catch (e) {
-      console.error("DB load error, initializing defaults", e);
-    }
+  private getStorageKey(userId: string): string {
+    return `${DB_STORAGE_PREFIX}${userId || 'anonymous'}`;
+  }
 
-    // Default Fresh Seed
-    const defaultState: DatabaseState = {
-      movies: allMultilingualCatalog.map(m => ({ ...m, isWatched: false, isWatchlist: false, userRating: undefined })),
+  public switchUserContext(userId: string | null): void {
+    const nextUser = userId || 'anonymous';
+    if (nextUser === this.activeUserId) return;
+    this.activeUserId = nextUser;
+    this.state = this.loadInitialState(nextUser);
+    this.notify();
+  }
+
+  private createFreshState(): DatabaseState {
+    return {
+      movies: allMultilingualCatalog.map(m => ({
+        ...m,
+        isWatched: false,
+        isWatchlist: false,
+        userRating: undefined
+      })),
       franchises: initialFranchises,
       watchHistory: [],
       lastWatchedMovieId: null,
@@ -288,25 +312,86 @@ class CinemaDatabase {
       friends: [],
       friendRequests: [],
       sharedRecommendations: [],
-      communities: initialPresetCommunities,
+      communities: initialPresetCommunities.map(c => ({ ...c, isJoined: false })),
       cinespacePosts: initialCineSpacePosts,
       cinepediaHistory: [],
       directMessages: {},
       syncMetadata: weeklySyncEngine.getSyncMetadata(),
-      version: 22
+      version: 23
     };
+  }
 
+  private loadInitialState(userId: string): DatabaseState {
+    const key = this.getStorageKey(userId);
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<DatabaseState>;
+        if (parsed && Array.isArray(parsed.movies) && parsed.movies.length > 0) {
+          const catalogById = new Map(allMultilingualCatalog.map(m => [m.id, m]));
+          const existingIds = new Set(parsed.movies.map(m => m.id));
+
+          // Refresh catalog metadata while preserving user's personal watch/rating state
+          const mergedExisting = parsed.movies.map(savedMovie => {
+            const latest = catalogById.get(savedMovie.id);
+            if (!latest) {
+              return {
+                ...savedMovie,
+                industry: savedMovie.industry || 'international'
+              };
+            }
+            return {
+              ...latest,
+              isWatched: Boolean(savedMovie.isWatched),
+              isWatchlist: Boolean(savedMovie.isWatchlist),
+              userRating: savedMovie.userRating,
+              dateAdded: savedMovie.dateAdded || latest.dateAdded,
+              lastVerifiedAt: savedMovie.lastVerifiedAt || latest.lastVerifiedAt
+            };
+          });
+
+          const missing = allMultilingualCatalog
+            .filter(m => !existingIds.has(m.id))
+            .map(m => ({ ...m, isWatched: false, isWatchlist: false, userRating: undefined }));
+
+          return {
+            movies: [...mergedExisting, ...missing],
+            franchises: initialFranchises,
+            watchHistory: Array.isArray(parsed.watchHistory) ? parsed.watchHistory : [],
+            lastWatchedMovieId: parsed.lastWatchedMovieId || null,
+            userPreferences: parsed.userPreferences || {
+              theme: 'dark',
+              region: 'US',
+              preferredLanguages: ['All']
+            },
+            friends: Array.isArray(parsed.friends) ? parsed.friends : [],
+            friendRequests: Array.isArray(parsed.friendRequests) ? parsed.friendRequests : [],
+            sharedRecommendations: Array.isArray(parsed.sharedRecommendations) ? parsed.sharedRecommendations : [],
+            communities: parsed.communities?.length ? parsed.communities : initialPresetCommunities,
+            cinespacePosts: parsed.cinespacePosts?.length ? parsed.cinespacePosts : initialCineSpacePosts,
+            cinepediaHistory: Array.isArray(parsed.cinepediaHistory) ? parsed.cinepediaHistory : [],
+            directMessages: parsed.directMessages && typeof parsed.directMessages === 'object' ? parsed.directMessages : {},
+            syncMetadata: parsed.syncMetadata || weeklySyncEngine.getSyncMetadata(),
+            version: 23
+          };
+        }
+      }
+    } catch (e) {
+      console.error('DB load error, initializing defaults', e);
+    }
+
+    const defaultState = this.createFreshState();
     this.persist(defaultState);
     return defaultState;
   }
 
   private persist(state: DatabaseState): void {
     try {
-      localStorage.setItem(DB_STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(this.getStorageKey(this.activeUserId), JSON.stringify(state));
       this.state = state;
       this.notify();
     } catch (e) {
-      console.error("DB persist error", e);
+      console.error('DB persist error', e);
     }
   }
 
@@ -322,30 +407,15 @@ class CinemaDatabase {
     this.listeners.forEach(l => l(this.state));
   }
 
+  public getState(): DatabaseState {
+    return this.state;
+  }
+
   // ==========================================
   // CLEAN SLATE INITIALIZATION FOR NEW SIGN-UP
   // ==========================================
   public initCleanSlateForNewUser(): void {
-    const cleanMovies = this.state.movies.map(m => ({
-      ...m,
-      isWatched: false,
-      isWatchlist: false,
-      userRating: undefined
-    }));
-
-    const cleanCommunities = this.state.communities.map(c => ({
-      ...c,
-      isJoined: false
-    }));
-
-    this.persist({
-      ...this.state,
-      movies: cleanMovies,
-      communities: cleanCommunities,
-      watchHistory: [],
-      lastWatchedMovieId: null,
-      sharedRecommendations: []
-    });
+    this.persist(this.createFreshState());
   }
 
   // ==========================================
@@ -360,13 +430,18 @@ class CinemaDatabase {
   }
 
   public addMovie(movie: Movie): boolean {
-    const exists = this.state.movies.find(m => m.id === movie.id || m.imdbId === movie.imdbId);
+    const normalized: Movie = {
+      ...movie,
+      industry: movie.industry || 'international'
+    };
+    const exists = this.state.movies.find(
+      m => m.id === normalized.id || (Boolean(normalized.imdbId) && m.imdbId === normalized.imdbId)
+    );
     if (exists) return false;
 
-    const nextMovies = [movie, ...this.state.movies];
     this.persist({
       ...this.state,
-      movies: nextMovies
+      movies: [normalized, ...this.state.movies]
     });
     return true;
   }
@@ -434,6 +509,7 @@ class CinemaDatabase {
   }
 
   public rateMovie(movieId: string, rating: number): void {
+    const clampedRating = Math.min(20, Math.max(1, Math.round(rating)));
     let nextLastWatched = this.state.lastWatchedMovieId;
     let nextHistory = [...this.state.watchHistory];
 
@@ -441,10 +517,10 @@ class CinemaDatabase {
       if (m.id === movieId) {
         nextLastWatched = movieId;
         nextHistory = [
-          { movieId, watchedAt: new Date().toISOString(), userRating: rating },
+          { movieId, watchedAt: new Date().toISOString(), userRating: clampedRating },
           ...nextHistory.filter(h => h.movieId !== movieId)
         ];
-        return { ...m, userRating: rating, isWatched: true };
+        return { ...m, userRating: clampedRating, isWatched: true };
       }
       return m;
     });
@@ -496,7 +572,7 @@ class CinemaDatabase {
 
   public leaveCommunity(communityId: string): void {
     const nextCommunities = this.state.communities.map(c => {
-      if (c.id === communityId) {
+      if (c.id === communityId && c.isJoined) {
         return {
           ...c,
           isJoined: false,
@@ -563,16 +639,35 @@ class CinemaDatabase {
     });
   }
 
+  public addCineSpaceComment(postId: string, comment: CineSpaceComment): void {
+    const nextPosts = this.state.cinespacePosts.map(p => {
+      if (p.id === postId) {
+        const nextComments = [...(p.comments || []), comment];
+        return {
+          ...p,
+          comments: nextComments,
+          commentsCount: nextComments.length
+        };
+      }
+      return p;
+    });
+
+    this.persist({
+      ...this.state,
+      cinespacePosts: nextPosts
+    });
+  }
+
   public togglePostReaction(postId: string, reactionKey: 'fire' | 'heart' | 'crown' | 'popcorn' | 'mindblown'): void {
     const nextPosts = this.state.cinespacePosts.map(p => {
       if (p.id === postId) {
         const hasReacted = p.userReactions.includes(reactionKey);
-        const nextUserReactions = hasReacted 
-          ? p.userReactions.filter(r => r !== reactionKey) 
+        const nextUserReactions = hasReacted
+          ? p.userReactions.filter(r => r !== reactionKey)
           : [...p.userReactions, reactionKey];
 
-        const nextCount = hasReacted 
-          ? Math.max(0, p.reactions[reactionKey] - 1) 
+        const nextCount = hasReacted
+          ? Math.max(0, p.reactions[reactionKey] - 1)
           : p.reactions[reactionKey] + 1;
 
         return {
@@ -594,19 +689,26 @@ class CinemaDatabase {
   }
 
   /**
-   * Calculate dynamic CineVerse Community Rating Chart solely from CineVerse user reactions & scores
+   * Calculate dynamic CineVerse Community Rating Chart from actual user ratings & CineSpace post reactions
    */
   public getCineVerseCommunityRatings(): CineVerseCommunityRating[] {
-    return this.state.movies.map((movie, idx) => {
-      // Calculate score based on user ratings and post reaction boosts
+    return this.state.movies.map(movie => {
       const relatedPosts = this.state.cinespacePosts.filter(p => p.taggedMovie?.id === movie.id);
-      const totalReactions = relatedPosts.reduce((acc, p) => 
-        acc + p.reactions.fire + p.reactions.heart + p.reactions.crown + p.reactions.popcorn + p.reactions.mindblown, 0
+      const totalReactions = relatedPosts.reduce(
+        (acc, p) => acc + p.reactions.fire + p.reactions.heart + p.reactions.crown + p.reactions.popcorn + p.reactions.mindblown,
+        0
+      );
+      const positiveReactions = relatedPosts.reduce(
+        (acc, p) => acc + p.reactions.fire + p.reactions.heart + p.reactions.crown,
+        0
       );
 
-      const baseScore = movie.userRating ? movie.userRating / 2 : (movie.imdbRating || 8.5);
-      const reactionBonus = Math.min(1.2, totalReactions * 0.05);
+      const baseScore = movie.userRating ? movie.userRating / 2 : (movie.imdbRating || 8.0);
+      const reactionBonus = Math.min(1.0, totalReactions * 0.002);
       const computedScore = Math.min(10.0, Number((baseScore + reactionBonus).toFixed(1)));
+      const positivity = totalReactions > 0
+        ? Math.min(99, Math.round((positiveReactions / totalReactions) * 100))
+        : Math.round((movie.imdbRating || 8.0) * 10);
 
       return {
         movieId: movie.id,
@@ -615,9 +717,14 @@ class CinemaDatabase {
         year: movie.year,
         industry: movie.industry || 'hollywood',
         cineverseScore: computedScore,
-        totalUserVotes: 140 + totalReactions * 3 + (idx * 17),
-        positiveReactionPercentage: Math.min(99, 88 + (idx % 11)),
-        topAudienceVerdict: totalReactions > 200 ? '🔥 Certified Audience Masterpiece' : '⭐ Highly Recommended'
+        totalUserVotes: totalReactions + (movie.userRating ? 1 : 0),
+        positiveReactionPercentage: positivity,
+        topAudienceVerdict:
+          totalReactions > 200
+            ? '🔥 Trending Community Favorite'
+            : movie.userRating && movie.userRating >= 18
+              ? '⭐ Top User Rated'
+              : '🎬 IMDb Benchmark'
       };
     }).sort((a, b) => b.cineverseScore - a.cineverseScore);
   }
@@ -650,6 +757,10 @@ class CinemaDatabase {
     return this.state.friends;
   }
 
+  public getSharedRecommendations(): SharedMovieRecommendation[] {
+    return this.state.sharedRecommendations;
+  }
+
   public addFriendByCode(code: string): { success: boolean; message: string; friend?: Friend } {
     const clean = code.trim().toUpperCase();
     if (!clean) return { success: false, message: 'Please enter a valid friend code' };
@@ -661,10 +772,10 @@ class CinemaDatabase {
 
     const nameMatch = clean.replace(/[^A-Z]/g, '').slice(0, 5) || 'CINEMA';
     const newFriend: Friend = {
-      id: 'fr_' + Date.now(),
+      id: uniqueId('fr'),
       username: `${nameMatch}_Fan`,
       displayName: `${nameMatch.charAt(0) + nameMatch.slice(1).toLowerCase()} Cinephile`,
-      avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${clean}`,
+      avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(clean)}`,
       friendCode: clean,
       status: 'online',
       currentlyWatching: {
@@ -684,19 +795,26 @@ class CinemaDatabase {
     return { success: true, message: `Connected with ${newFriend.displayName}!`, friend: newFriend };
   }
 
-  public shareMovieWithFriend(movieId: string, friendId: string, note: string, senderName: string, senderAvatar: string): boolean {
+  public shareMovieWithFriend(
+    movieId: string,
+    friendId: string,
+    note: string,
+    senderName: string,
+    senderAvatar: string,
+    senderFriendCode: string = '#CINE-USER'
+  ): boolean {
     const movie = this.getMovieById(movieId);
     const friend = this.state.friends.find(f => f.id === friendId);
     if (!movie || !friend) return false;
 
     const recommendation: SharedMovieRecommendation = {
-      id: 'rec_' + Date.now(),
+      id: uniqueId('rec'),
       sender: {
         id: 'me',
         username: senderName,
         displayName: senderName,
         avatarUrl: senderAvatar,
-        friendCode: '#ME-0001',
+        friendCode: senderFriendCode,
         status: 'online',
         totalWatchedCount: this.state.movies.filter(m => m.isWatched).length
       },
@@ -708,10 +826,10 @@ class CinemaDatabase {
     };
 
     const chatMsg: ChatMessage = {
-      id: 'msg_' + Date.now(),
+      id: uniqueId('msg'),
       senderId: 'me',
-      senderName: senderName,
-      senderAvatar: senderAvatar,
+      senderName,
+      senderAvatar,
       content: note ? `🍿 Recommended "${movie.title}": ${note}` : `🍿 Check out "${movie.title}"!`,
       movieAttachment: movie,
       timestamp: 'Just now'
@@ -764,6 +882,10 @@ class CinemaDatabase {
 
   public getFranchises(): Franchise[] {
     return this.state.franchises;
+  }
+
+  public getSyncMetadata(): SyncMetadata {
+    return this.state.syncMetadata;
   }
 }
 

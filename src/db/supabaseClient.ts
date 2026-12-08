@@ -15,8 +15,17 @@ try {
 
 export const supabase = supabaseInstance;
 
-// Storage keys for local session persistence
 const AUTH_USER_KEY = 'cineverse_auth_user_v20';
+const LOCAL_ACCOUNTS_KEY = 'cineverse_local_accounts_v1';
+const PROFILE_META_PREFIX = 'cineverse_profile_meta_';
+
+interface LocalAccountRecord {
+  id: string;
+  email: string;
+  passwordHash: string;
+  displayName: string;
+  createdAt: string;
+}
 
 /**
  * Generate a distinctive superhero/cinema user friend code
@@ -25,6 +34,37 @@ export function generateFriendCode(name: string): string {
   const randomNum = Math.floor(1000 + Math.random() * 9000);
   const prefix = name.replace(/[^a-zA-Z]/g, '').slice(0, 3).toUpperCase() || 'CIN';
   return `#${prefix}-${randomNum}`;
+}
+
+async function hashPassword(password: string, salt: string): Promise<string> {
+  const input = `${salt}:${password}`;
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const encoded = new TextEncoder().encode(input);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return Array.from(new Uint8Array(digest))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  // Deterministic non-empty fallback for restricted non-secure contexts
+  let hash = 0;
+  for (let i = 0; i < input.length; i++) {
+    hash = ((hash << 5) - hash + input.charCodeAt(i)) | 0;
+  }
+  return `fb_${Math.abs(hash).toString(16)}`;
+}
+
+function isNetworkFailure(error: unknown): boolean {
+  if (!error) return false;
+  const msg = typeof error === 'object' && error !== null && 'message' in error
+    ? String((error as { message?: unknown }).message).toLowerCase()
+    : String(error).toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('fetch')
+  );
 }
 
 export class AuthService {
@@ -47,10 +87,80 @@ export class AuthService {
     return null;
   }
 
+  private getStoredProfileMeta(userId: string): Partial<UserProfile> | null {
+    try {
+      const raw = localStorage.getItem(`${PROFILE_META_PREFIX}${userId}`);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private saveProfileMeta(profile: UserProfile): void {
+    try {
+      localStorage.setItem(
+        `${PROFILE_META_PREFIX}${profile.id}`,
+        JSON.stringify({
+          avatarUrl: profile.avatarUrl,
+          friendCode: profile.friendCode,
+          favoriteIndustry: profile.favoriteIndustry,
+          displayName: profile.displayName,
+          bio: profile.bio
+        })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private loadLocalAccounts(): Record<string, LocalAccountRecord> {
+    try {
+      const raw = localStorage.getItem(LOCAL_ACCOUNTS_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private saveLocalAccounts(accounts: Record<string, LocalAccountRecord>): void {
+    try {
+      localStorage.setItem(LOCAL_ACCOUNTS_KEY, JSON.stringify(accounts));
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  private buildProfile(
+    id: string,
+    email: string,
+    displayName: string,
+    isGuest: boolean = false
+  ): UserProfile {
+    const savedMeta = this.getStoredProfileMeta(id);
+    const resolvedName = savedMeta?.displayName || displayName || email.split('@')[0];
+    const profile: UserProfile = {
+      id,
+      email,
+      username: email.split('@')[0],
+      displayName: resolvedName,
+      avatarUrl:
+        savedMeta?.avatarUrl ||
+        `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(resolvedName)}`,
+      friendCode: savedMeta?.friendCode || generateFriendCode(resolvedName || 'CINE'),
+      favoriteIndustry: savedMeta?.favoriteIndustry || 'all',
+      bio: savedMeta?.bio,
+      isGuest,
+      createdAt: new Date().toISOString()
+    };
+    this.saveProfileMeta(profile);
+    return profile;
+  }
+
   private saveUser(user: UserProfile | null) {
     this.currentUser = user;
     if (user) {
       localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+      this.saveProfileMeta(user);
     } else {
       localStorage.removeItem(AUTH_USER_KEY);
     }
@@ -74,117 +184,129 @@ export class AuthService {
   }
 
   /**
-   * Real Supabase Sign Up or Local Fallback
+   * Supabase Sign Up with strict error handling; offline local store only on true network failure.
    */
   async signUp(email: string, password: string, displayName: string): Promise<{ user: UserProfile | null; error?: string }> {
-    try {
-      if (supabase) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const cleanName = displayName.trim();
+
+    if (!normalizedEmail || !password || password.length < 6) {
+      return { user: null, error: 'Please provide a valid email and a password of at least 6 characters.' };
+    }
+
+    let allowOfflineFallback = !supabase;
+
+    if (supabase) {
+      try {
         const { data, error } = await supabase.auth.signUp({
-          email,
+          email: normalizedEmail,
           password,
           options: {
-            data: { display_name: displayName }
+            data: { display_name: cleanName }
           }
         });
 
-        if (error && !error.message.includes('rate limit')) {
-          // If Supabase returns an error other than rate limit, return it
-          // But allow graceful offline fallback if network/config error
-          if (error.message.includes('Invalid') || error.message.includes('Password') || error.message.includes('already registered')) {
+        if (error) {
+          if (isNetworkFailure(error)) {
+            allowOfflineFallback = true;
+          } else {
             return { user: null, error: error.message };
           }
-        }
-
-        if (data?.user) {
-          const profile: UserProfile = {
-            id: data.user.id,
-            email: data.user.email || email,
-            username: email.split('@')[0],
-            displayName: displayName || email.split('@')[0],
-            avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(displayName || email)}`,
-            friendCode: generateFriendCode(displayName || 'CINE'),
-            favoriteIndustry: 'all',
-            isGuest: false,
-            createdAt: new Date().toISOString()
-          };
+        } else if (data?.user) {
+          const profile = this.buildProfile(data.user.id, data.user.email || normalizedEmail, cleanName, false);
           this.saveUser(profile);
           return { user: profile };
         }
+      } catch (e) {
+        if (isNetworkFailure(e)) {
+          allowOfflineFallback = true;
+        } else {
+          return { user: null, error: 'Authentication service failed. Please try again.' };
+        }
       }
-    } catch (e) {
-      console.warn("Supabase network error, completing via local auth store", e);
     }
 
-    // Resilient local profile creation
-    const profile: UserProfile = {
-      id: 'usr_' + Date.now(),
-      email,
-      username: email.split('@')[0],
-      displayName: displayName || email.split('@')[0],
-      avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(displayName || email)}`,
-      friendCode: generateFriendCode(displayName || 'CINE'),
-      favoriteIndustry: 'all',
-      isGuest: false,
+    if (!allowOfflineFallback) {
+      return { user: null, error: 'Unable to complete registration. Please try again.' };
+    }
+
+    const accounts = this.loadLocalAccounts();
+    if (accounts[normalizedEmail]) {
+      return { user: null, error: 'An offline account with this email already exists. Please sign in.' };
+    }
+
+    const id = 'usr_' + Date.now();
+    const passwordHash = await hashPassword(password, normalizedEmail);
+    accounts[normalizedEmail] = {
+      id,
+      email: normalizedEmail,
+      passwordHash,
+      displayName: cleanName || normalizedEmail.split('@')[0],
       createdAt: new Date().toISOString()
     };
+    this.saveLocalAccounts(accounts);
+
+    const profile = this.buildProfile(id, normalizedEmail, cleanName, false);
     this.saveUser(profile);
     return { user: profile };
   }
 
   /**
-   * Real Supabase Sign In or Local Fallback
+   * Supabase Sign In with strict credential validation; offline check only on true network failure.
    */
   async signIn(email: string, password: string): Promise<{ user: UserProfile | null; error?: string }> {
-    try {
-      if (supabase) {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !password) {
+      return { user: null, error: 'Email and password are required.' };
+    }
+
+    let allowOfflineFallback = !supabase;
+
+    if (supabase) {
+      try {
         const { data, error } = await supabase.auth.signInWithPassword({
-          email,
+          email: normalizedEmail,
           password
         });
 
         if (error) {
-          // If credential failure
-          if (error.message.includes('Invalid login credentials')) {
-            // Check if local mock user exists with this email
-            if (this.currentUser && this.currentUser.email === email) {
-              return { user: this.currentUser };
-            }
+          if (isNetworkFailure(error)) {
+            allowOfflineFallback = true;
+          } else {
             return { user: null, error: error.message };
           }
-        }
-
-        if (data?.user) {
-          const profile: UserProfile = {
-            id: data.user.id,
-            email: data.user.email || email,
-            username: email.split('@')[0],
-            displayName: data.user.user_metadata?.display_name || email.split('@')[0],
-            avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(email)}`,
-            friendCode: generateFriendCode(email.split('@')[0]),
-            favoriteIndustry: 'all',
-            isGuest: false,
-            createdAt: new Date().toISOString()
-          };
+        } else if (data?.user) {
+          const displayName = data.user.user_metadata?.display_name || normalizedEmail.split('@')[0];
+          const profile = this.buildProfile(data.user.id, data.user.email || normalizedEmail, displayName, false);
           this.saveUser(profile);
           return { user: profile };
         }
+      } catch (e) {
+        if (isNetworkFailure(e)) {
+          allowOfflineFallback = true;
+        } else {
+          return { user: null, error: 'Unable to sign in. Please check your credentials.' };
+        }
       }
-    } catch (e) {
-      console.warn("Supabase signIn fallback", e);
     }
 
-    // Default fast sign in for local testing
-    const profile: UserProfile = {
-      id: 'usr_' + Date.now(),
-      email,
-      username: email.split('@')[0],
-      displayName: email.split('@')[0],
-      avatarUrl: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(email)}`,
-      friendCode: generateFriendCode(email.split('@')[0]),
-      favoriteIndustry: 'all',
-      isGuest: false,
-      createdAt: new Date().toISOString()
-    };
+    if (!allowOfflineFallback) {
+      return { user: null, error: 'Invalid login credentials.' };
+    }
+
+    // Offline fallback: verify hashed password against locally registered accounts
+    const accounts = this.loadLocalAccounts();
+    const record = accounts[normalizedEmail];
+    if (!record) {
+      return { user: null, error: 'Offline mode: No local account found for this email. Create a new account or continue as Guest.' };
+    }
+
+    const candidateHash = await hashPassword(password, normalizedEmail);
+    if (candidateHash !== record.passwordHash) {
+      return { user: null, error: 'Invalid email or password.' };
+    }
+
+    const profile = this.buildProfile(record.id, record.email, record.displayName, false);
     this.saveUser(profile);
     return { user: profile };
   }

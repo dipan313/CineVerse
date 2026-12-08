@@ -20,8 +20,8 @@ export const RecommendationsSection: React.FC<RecommendationsSectionProps> = ({
   onToggleWatched,
   onRate
 }) => {
-  // If no last watched movie is in history, fallback to a top landmark film
-  const seedMovie = lastWatchedMovie || allMovies[0];
+  const hasWatchedMovies = allMovies.some(m => m.isWatched);
+  const seedMovie = hasWatchedMovies ? lastWatchedMovie : undefined;
   if (!seedMovie) return null;
 
   const recommendations: RecommendedMovie[] = recommenderEngine.getRecommendations(seedMovie, allMovies, 6);
@@ -123,7 +123,7 @@ export const RecommendationsSection: React.FC<RecommendationsSectionProps> = ({
                 <span className="font-mono">{movie.year}</span>
                 <div className="flex items-center gap-1 font-bold text-amber-400">
                   <Star className="w-3 h-3 fill-current" />
-                  <span>{movie.userRating || 20}/20</span>
+                  <span>{movie.userRating ? `${movie.userRating}/20` : `${movie.imdbRating}/10`}</span>
                 </div>
               </div>
 

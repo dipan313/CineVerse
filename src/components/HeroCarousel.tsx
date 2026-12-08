@@ -18,9 +18,11 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   const [currentIdx, setCurrentIdx] = useState(0);
 
   const heroMovies = movies.slice(0, 6);
-  const activeMovie = heroMovies[currentIdx] || heroMovies[0];
+  const safeIdx = heroMovies.length > 0 ? currentIdx % heroMovies.length : 0;
+  const activeMovie = heroMovies[safeIdx];
 
   useEffect(() => {
+    if (heroMovies.length <= 1) return;
     const timer = setInterval(() => {
       setCurrentIdx(prev => (prev + 1) % heroMovies.length);
     }, 7000);
@@ -31,12 +33,18 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
 
   return (
     <div className="relative w-full h-[460px] sm:h-[500px] rounded-3xl overflow-hidden shadow-2xl border border-white/10 group bg-slate-950">
-      
       {/* High-Res Movie Backdrop Image with dynamic transition */}
       <img
         key={activeMovie.id}
-        src={activeMovie.backdrop}
+        src={activeMovie.backdrop || activeMovie.poster}
         alt={activeMovie.title}
+        onError={(e) => {
+          const img = e.currentTarget;
+          if (!img.dataset.fallbackApplied && activeMovie.poster && img.src !== activeMovie.poster) {
+            img.dataset.fallbackApplied = '1';
+            img.src = activeMovie.poster;
+          }
+        }}
         className="w-full h-full object-cover object-center transition-transform duration-1000 group-hover:scale-105 animate-in fade-in duration-700"
       />
 
@@ -87,7 +95,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
           <span>•</span>
           <div className="flex items-center gap-1 text-amber-400 font-bold">
             <Star className="w-3.5 h-3.5 fill-current" />
-            <span>{activeMovie.userRating || 20}/20</span>
+            <span>{activeMovie.userRating ? `${activeMovie.userRating}/20` : `IMDb ${activeMovie.imdbRating}`}</span>
           </div>
           <span>•</span>
           <span className="text-slate-400">IMDb {activeMovie.imdbRating}</span>

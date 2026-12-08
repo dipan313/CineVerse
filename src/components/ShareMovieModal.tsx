@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
-import { Movie, Friend } from '../types/movie';
+import React, { useState, useEffect } from 'react';
+import { Movie } from '../types/movie';
 import { cinemaDb } from '../db/cinemaDatabase';
-import { X, Send, Share2, Check, Sparkles, UserCheck } from 'lucide-react';
+import { X, Send, Share2, Check, UserCheck } from 'lucide-react';
 
 interface ShareMovieModalProps {
   movie: Movie;
@@ -9,6 +9,7 @@ interface ShareMovieModalProps {
   onClose: () => void;
   senderName: string;
   senderAvatar: string;
+  senderFriendCode?: string;
 }
 
 export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
@@ -16,12 +17,22 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
   isOpen,
   onClose,
   senderName,
-  senderAvatar
+  senderAvatar,
+  senderFriendCode
 }) => {
   const [selectedFriendId, setSelectedFriendId] = useState<string>('');
   const [note, setNote] = useState('');
   const [sentSuccess, setSentSuccess] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -35,14 +46,17 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
       selectedFriendId,
       note,
       senderName,
-      senderAvatar
+      senderAvatar,
+      senderFriendCode
     );
 
     setSentSuccess(true);
     setTimeout(() => {
       setSentSuccess(false);
+      setNote('');
+      setSelectedFriendId('');
       onClose();
-    }, 1500);
+    }, 1200);
   };
 
   const handleCopyLink = () => {
@@ -53,9 +67,14 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="w-full max-w-md rounded-3xl bg-[#0f121d] border border-white/10 p-6 shadow-2xl space-y-5 relative">
-        
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md rounded-3xl bg-[#0f121d] border border-white/10 p-6 shadow-2xl space-y-5 relative"
+      >
         {/* Header */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -70,6 +89,7 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
           <button
             onClick={onClose}
             className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/5"
+            title="Close (Esc)"
           >
             <X className="w-4 h-4" />
           </button>
@@ -84,7 +104,7 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
           />
           <div className="min-w-0 flex-1">
             <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-red-600/80 text-white inline-block mb-1">
-              {movie.industry.toUpperCase()}
+              {(movie.industry || 'cinema').toUpperCase()}
             </span>
             <h4 className="font-bold text-xs text-white truncate">{movie.title}</h4>
             <p className="text-[11px] text-slate-400">{movie.year} • ⭐ {movie.imdbRating} IMDB</p>
@@ -101,7 +121,6 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            
             {/* Friend Selector */}
             <div>
               <label className="text-[11px] font-semibold text-slate-300 block mb-1.5">
@@ -109,7 +128,9 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
               </label>
               <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
                 {friends.length === 0 ? (
-                  <p className="text-xs text-slate-500 p-2">No friends added yet. Add friends using their #CINE code!</p>
+                  <p className="text-xs text-slate-500 p-2">
+                    No friends added yet. Open More → Friends & Chat to add friends using their #CINE code!
+                  </p>
                 ) : (
                   friends.map(fr => (
                     <button
@@ -171,10 +192,8 @@ export const ShareMovieModal: React.FC<ShareMovieModalProps> = ({
                 <span>Send to Friend</span>
               </button>
             </div>
-
           </div>
         )}
-
       </div>
     </div>
   );

@@ -9,9 +9,6 @@ class WeeklySyncEngine {
   private syncIntervalDays = 7;
   private storageKey = 'cineverse_sync_metadata_v20';
 
-  /**
-   * Get current sync status metadata
-   */
   public getSyncMetadata(): SyncMetadata {
     try {
       const saved = localStorage.getItem(this.storageKey);
@@ -28,10 +25,10 @@ class WeeklySyncEngine {
     const initial: SyncMetadata = {
       lastSyncTimestamp: now.toISOString(),
       nextSyncTimestamp: nextSync.toISOString(),
-      totalSyncedCount: 24,
+      totalSyncedCount: 26,
       syncIntervalDays: 7,
       lastStatus: 'success',
-      latestLog: 'Initial global catalog verified with official TMDB & Wikipedia posters.'
+      latestLog: 'Initial global catalog verified with TMDB & Wikipedia posters.'
     };
 
     this.saveMetadata(initial);
@@ -39,12 +36,13 @@ class WeeklySyncEngine {
   }
 
   private saveMetadata(metadata: SyncMetadata) {
-    localStorage.setItem(this.storageKey, JSON.stringify(metadata));
+    try {
+      localStorage.setItem(this.storageKey, JSON.stringify(metadata));
+    } catch {
+      // ignore storage errors
+    }
   }
 
-  /**
-   * Determine if 7-day interval has elapsed
-   */
   public isSyncDue(): boolean {
     const meta = this.getSyncMetadata();
     const nextDate = new Date(meta.nextSyncTimestamp).getTime();
@@ -52,7 +50,7 @@ class WeeklySyncEngine {
   }
 
   /**
-   * Execute full web scraping and update verification cycle
+   * Execute poster verification cycle without blocking UI thread
    */
   public async performSync(
     currentMovies: Movie[],
@@ -62,60 +60,69 @@ class WeeklySyncEngine {
     meta.lastStatus = 'syncing';
     this.saveMetadata(meta);
 
-    const updatedList: Movie[] = [];
-    const total = currentMovies.length;
+    try {
+      const updatedList: Movie[] = [];
+      const total = currentMovies.length;
 
-    for (let i = 0; i < total; i++) {
-      const movie = currentMovies[i];
-      const percent = Math.round(((i + 1) / total) * 100);
+      for (let i = 0; i < total; i++) {
+        const movie = currentMovies[i];
+        const percent = Math.round(((i + 1) / Math.max(1, total)) * 100);
 
-      if (onProgress) {
-        onProgress({
-          percent,
-          currentItem: movie.title,
-          message: `Verifying web metadata & posters for: ${movie.title}`
+        if (onProgress) {
+          onProgress({
+            percent,
+            currentItem: movie.title,
+            message: `Verifying web metadata & posters for: ${movie.title}`
+          });
+        }
+
+        let updatedPoster = movie.poster;
+
+        if (!movie.poster || movie.poster.includes('placeholder')) {
+          const scraped = await posterScraperService.scrapeWikipediaPoster(movie.title, movie.year);
+          if (scraped) {
+            updatedPoster = scraped;
+          }
+        }
+
+        updatedList.push({
+          ...movie,
+          poster: updatedPoster,
+          lastVerifiedAt: new Date().toISOString()
         });
-      }
 
-      // Small simulation delay for realistic UX progress
-      await new Promise(r => setTimeout(r, 40));
-
-      let updatedPoster = movie.poster;
-
-      // Attempt live scraper resolution if poster is missing or fallback
-      if (!movie.poster || movie.poster.includes('placeholder')) {
-        const scraped = await posterScraperService.scrapeWikipediaPoster(movie.title, movie.year);
-        if (scraped) {
-          updatedPoster = scraped;
+        // Yield periodically without stalling the entire catalog
+        if (i % 10 === 0) {
+          await new Promise(r => setTimeout(r, 0));
         }
       }
 
-      // Add verified timestamp
-      updatedList.push({
-        ...movie,
-        poster: updatedPoster,
-        lastVerifiedAt: new Date().toISOString()
+      const now = new Date();
+      const nextSync = new Date(now.getTime() + this.syncIntervalDays * 24 * 60 * 60 * 1000);
+
+      const completedMetadata: SyncMetadata = {
+        lastSyncTimestamp: now.toISOString(),
+        nextSyncTimestamp: nextSync.toISOString(),
+        totalSyncedCount: updatedList.length,
+        syncIntervalDays: 7,
+        lastStatus: 'success',
+        latestLog: `7-Day cycle complete: Verified ${updatedList.length} catalog titles.`
+      };
+
+      this.saveMetadata(completedMetadata);
+
+      return {
+        updatedMovies: updatedList,
+        summary: completedMetadata.latestLog || 'Sync finished successfully.'
+      };
+    } catch (error) {
+      this.saveMetadata({
+        ...meta,
+        lastStatus: 'failed',
+        latestLog: 'Sync interrupted before completion.'
       });
+      throw error;
     }
-
-    const now = new Date();
-    const nextSync = new Date(now.getTime() + this.syncIntervalDays * 24 * 60 * 60 * 1000);
-
-    const completedMetadata: SyncMetadata = {
-      lastSyncTimestamp: now.toISOString(),
-      nextSyncTimestamp: nextSync.toISOString(),
-      totalSyncedCount: updatedList.length,
-      syncIntervalDays: 7,
-      lastStatus: 'success',
-      latestLog: `7-Day cycle complete: Synchronized ${updatedList.length} Hollywood, MCU, DC, Bollywood, Tollywood & Bengali movies with live registry.`
-    };
-
-    this.saveMetadata(completedMetadata);
-
-    return {
-      updatedMovies: updatedList,
-      summary: completedMetadata.latestLog || 'Sync finished successfully.'
-    };
   }
 }
 

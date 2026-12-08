@@ -24,6 +24,12 @@ export const FranchisesView: React.FC<FranchisesViewProps> = ({
     f.description.toLowerCase().includes(search.toLowerCase())
   );
 
+  const uniqueLanguagesCount = new Set(movies.map(m => m.language).filter(Boolean)).size;
+  const completedFranchisesCount = franchises.filter(f => {
+    const fMovies = movies.filter(m => f.movieIds.includes(m.id) || m.franchiseId === f.id);
+    return fMovies.length > 0 && fMovies.every(m => m.isWatched);
+  }).length;
+
   return (
     <div className="space-y-10 pb-16">
       
@@ -67,12 +73,12 @@ export const FranchisesView: React.FC<FranchisesViewProps> = ({
           </div>
         </div>
         <div className="p-4 rounded-2xl bg-[#10121a] border border-white/5 text-center shadow-lg">
-          <span className="text-[11px] text-slate-400 font-semibold uppercase">Global Industries</span>
-          <div className="font-heading font-extrabold text-2xl text-emerald-400 mt-1">9</div>
+          <span className="text-[11px] text-slate-400 font-semibold uppercase">Global Languages</span>
+          <div className="font-heading font-extrabold text-2xl text-emerald-400 mt-1">{uniqueLanguagesCount}</div>
         </div>
         <div className="p-4 rounded-2xl bg-[#10121a] border border-white/5 text-center shadow-lg">
           <span className="text-[11px] text-slate-400 font-semibold uppercase">Sagas Complete</span>
-          <div className="font-heading font-extrabold text-2xl text-amber-400 mt-1">3</div>
+          <div className="font-heading font-extrabold text-2xl text-amber-400 mt-1">{completedFranchisesCount}</div>
         </div>
       </div>
 
@@ -172,7 +178,7 @@ export const FranchisesView: React.FC<FranchisesViewProps> = ({
                             <span>•</span>
                             <span className="flex items-center gap-0.5 text-amber-400">
                               <Star className="w-2.5 h-2.5 fill-current" />
-                              <span>{m.userRating || 20}/20</span>
+                              <span>{m.userRating ? `${m.userRating}/20` : `${m.imdbRating}/10`}</span>
                             </span>
                           </div>
                         </div>

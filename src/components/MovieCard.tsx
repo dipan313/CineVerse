@@ -1,6 +1,6 @@
 import React from 'react';
 import { Movie } from '../types/movie';
-import { Info, Check, Bookmark, Plus, Star, Share2 } from 'lucide-react';
+import { Info, Check, Bookmark, Share2, Trash2 } from 'lucide-react';
 
 interface MovieCardProps {
   movie: Movie;
@@ -33,8 +33,10 @@ export const MovieCard: React.FC<MovieCardProps> = ({
           src={movie.poster}
           alt={movie.title}
           onError={(e) => {
-            if (movie.backdrop && e.currentTarget.src !== movie.backdrop) {
-              e.currentTarget.src = movie.backdrop;
+            const img = e.currentTarget;
+            if (!img.dataset.fallbackApplied && movie.backdrop && img.src !== movie.backdrop) {
+              img.dataset.fallbackApplied = '1';
+              img.src = movie.backdrop;
             }
           }}
           className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
@@ -43,7 +45,7 @@ export const MovieCard: React.FC<MovieCardProps> = ({
         {/* Top Badges (Industry & Film Type) */}
         <div className="absolute top-3 left-3 flex flex-wrap gap-1.5 z-10">
           <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-red-600/90 text-white shadow-md">
-            {movie.industry === 'mcu-dc' ? 'HERO SAGA' : movie.industry.toUpperCase()}
+            {movie.industry === 'mcu-dc' ? 'HERO SAGA' : (movie.industry || 'cinema').toUpperCase()}
           </span>
 
           {movie.language && (
@@ -140,6 +142,16 @@ export const MovieCard: React.FC<MovieCardProps> = ({
         >
           <Check className="w-4 h-4" />
         </button>
+
+        {onDelete && (
+          <button
+            onClick={() => onDelete(movie)}
+            className="p-1.5 rounded-xl border bg-white/5 border-white/5 text-slate-400 hover:text-red-400 hover:border-red-500/40 transition-all"
+            title="Remove from Watchlist"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
       </div>
 
     </div>

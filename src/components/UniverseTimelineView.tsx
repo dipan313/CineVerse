@@ -130,6 +130,7 @@ export const UniverseTimelineView: React.FC<UniverseTimelineViewProps> = ({
               onToggleWatchlist={onToggleWatchlist}
               onToggleWatched={onToggleWatched}
               onRate={onRate}
+              onShare={onShareMovie}
             />
 
             {/* Phase / Universe Tag below card */}
